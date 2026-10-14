@@ -10,10 +10,11 @@ import {
   ShieldCheckIcon,
   User,
   X,
+  FlaskConical,
 } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 
-export type NavItem = 'overview' | 'trust-graph' | 'analyse' | 'live' | 'history' | 'voice-detection' | 'settings'
+export type NavItem = 'overview' | 'trust-graph' | 'analyse' | 'live' | 'history' | 'voice-detection' | 'mock-simulator' | 'settings'
 
 interface NavEntry {
   id: NavItem
@@ -51,6 +52,11 @@ const NAV_ITEMS: NavEntry[] = [
     id: 'voice-detection',
     label: 'Live Voice Detection',
     icon: <ActivityIcon size={18} aria-hidden="true" />,
+  },
+  {
+    id: 'mock-simulator',
+    label: 'Mock Simulator',
+    icon: <FlaskConical size={18} aria-hidden="true" />,
   },
   {
     id: 'settings',

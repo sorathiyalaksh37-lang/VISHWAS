@@ -10,6 +10,7 @@ import { LiveAnalysisPage } from './pages/LiveAnalysisPage'
 import { PrivacySettings } from './pages/PrivacySettings'
 import { TrustGraphPage } from './pages/TrustGraphPage'
 import { VoiceDetectionPage } from './pages/VoiceDetectionPage'
+import MockTwilioSimulator from './pages/MockTwilioSimulator'
 import type { NavItem } from './components/layout/Sidebar'
 
 const PREFS_KEY = 'vishwas:ui-prefs'
@@ -95,6 +96,8 @@ function AppContent() {
         )
       case 'voice-detection':
         return <VoiceDetectionPage />
+      case 'mock-simulator':
+        return <MockTwilioSimulator />
       case 'settings':
         return <PrivacySettings />
     }
