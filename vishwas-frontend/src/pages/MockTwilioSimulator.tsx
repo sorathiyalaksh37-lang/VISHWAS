@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Phone, Play, Square, AlertCircle, CheckCircle, Radio } from 'lucide-react';
+import { Phone, Play, Square, AlertCircle, CheckCircle, Radio, FlaskConical } from 'lucide-react';
 
 interface Scenario {
   id: string;
@@ -158,44 +158,63 @@ const MockTwilioSimulator: React.FC = () => {
 
   const getRiskColor = (risk: string) => {
     switch (risk.toUpperCase()) {
-      case 'CRITICAL': return '#dc2626';
-      case 'HIGH': return '#ea580c';
-      case 'MEDIUM': return '#d97706';
-      case 'LOW': return '#16a34a';
-      default: return '#6b7280';
+      case 'CRITICAL': return '#EF4444'; // var(--color-critical)
+      case 'HIGH': return '#F59E0B';     // var(--color-warn)
+      case 'MEDIUM': return '#F59E0B';   // var(--color-warn)
+      case 'LOW': return '#10B981';      // var(--color-accent)
+      default: return '#9CA3AF';         // var(--color-text-muted)
     }
   };
 
   const getRiskBgColor = (risk: string) => {
     switch (risk.toUpperCase()) {
-      case 'CRITICAL': return '#fef2f2';
-      case 'HIGH': return '#fff7ed';
-      case 'MEDIUM': return '#fefce8';
-      case 'LOW': return '#f0fdf4';
-      default: return '#f9fafb';
+      case 'CRITICAL': return 'rgba(239, 68, 68, 0.1)';
+      case 'HIGH': return 'rgba(245, 158, 11, 0.1)';
+      case 'MEDIUM': return 'rgba(245, 158, 11, 0.1)';
+      case 'LOW': return 'rgba(16, 185, 129, 0.1)';
+      default: return 'rgba(156, 163, 175, 0.1)';
     }
   };
 
   const selectedScenarioData = scenarios.find(s => s.id === selectedScenario);
 
   return (
-    <div className="page-content" style={{ padding: '2rem', minHeight: '100vh', backgroundColor: '#f9fafb' }}>
+    <div style={{ padding: '0', maxWidth: '1400px', margin: '0 auto' }}>
       {/* Header */}
-      <div className="page-heading" style={{ marginBottom: '2rem' }}>
-        <div className="page-heading__icon-wrap" style={{ 
-          backgroundColor: '#ffffff',
-          border: '1px solid #e5e7eb',
+      <div style={{ 
+        display: 'flex', 
+        alignItems: 'center', 
+        gap: '1rem', 
+        marginBottom: '2rem' 
+      }}>
+        <div style={{ 
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '48px',
+          height: '48px',
           borderRadius: '12px',
-          padding: '12px',
-          marginRight: '1rem'
+          backgroundColor: 'var(--color-panel)',
+          border: '1px solid var(--color-border)',
         }}>
-          <Radio size={24} style={{ color: '#1f2937' }} />
+          <FlaskConical size={24} style={{ color: 'var(--color-accent)' }} />
         </div>
         <div>
-          <h1 style={{ fontSize: '1.875rem', fontWeight: '700', color: '#111827', margin: 0 }}>
+          <h1 style={{ 
+            fontSize: '1.75rem', 
+            fontWeight: '600', 
+            color: 'var(--color-text)', 
+            margin: 0,
+            lineHeight: 1.2
+          }}>
             Mock Simulator
           </h1>
-          <p style={{ fontSize: '0.875rem', color: '#6b7280', marginTop: '0.25rem' }}>
+          <p style={{ 
+            fontSize: '0.875rem', 
+            color: 'var(--color-text-muted)', 
+            marginTop: '0.25rem',
+            margin: 0
+          }}>
             Test fraud detection with realistic call scenarios
           </p>
         </div>
@@ -205,13 +224,19 @@ const MockTwilioSimulator: React.FC = () => {
         {/* Sidebar */}
         <div style={{ 
           width: '340px',
-          backgroundColor: '#ffffff',
+          backgroundColor: 'var(--color-panel)',
           borderRadius: '12px',
-          border: '1px solid #e5e7eb',
+          border: '1px solid var(--color-border)',
           padding: '1.5rem',
-          height: 'fit-content'
+          height: 'fit-content',
+          boxShadow: 'var(--shadow-panel)'
         }}>
-          <h2 style={{ fontSize: '1.125rem', fontWeight: '600', color: '#111827', marginBottom: '1rem' }}>
+          <h2 style={{ 
+            fontSize: '1.125rem', 
+            fontWeight: '600', 
+            color: 'var(--color-text)', 
+            marginBottom: '1rem' 
+          }}>
             Scenario Selection
           </h2>
           
@@ -220,7 +245,7 @@ const MockTwilioSimulator: React.FC = () => {
               display: 'block',
               fontSize: '0.875rem',
               fontWeight: '500',
-              color: '#374151',
+              color: 'var(--color-text-muted)',
               marginBottom: '0.5rem'
             }}>
               Choose a scenario
@@ -232,11 +257,11 @@ const MockTwilioSimulator: React.FC = () => {
               style={{
                 width: '100%',
                 padding: '0.625rem',
-                border: '1px solid #d1d5db',
+                border: '1px solid var(--color-border)',
                 borderRadius: '6px',
                 fontSize: '0.875rem',
-                color: '#111827',
-                backgroundColor: '#ffffff',
+                color: 'var(--color-text)',
+                backgroundColor: 'var(--color-bg)',
                 cursor: simulation.isRunning ? 'not-allowed' : 'pointer',
                 opacity: simulation.isRunning ? 0.6 : 1
               }}
@@ -254,7 +279,8 @@ const MockTwilioSimulator: React.FC = () => {
               padding: '1rem',
               backgroundColor: getRiskBgColor(selectedScenarioData.risk),
               borderRadius: '8px',
-              marginBottom: '1.5rem'
+              marginBottom: '1.5rem',
+              border: `1px solid ${getRiskColor(selectedScenarioData.risk)}40`
             }}>
               <div style={{ 
                 display: 'inline-block',
@@ -263,16 +289,16 @@ const MockTwilioSimulator: React.FC = () => {
                 fontSize: '0.75rem',
                 fontWeight: '600',
                 color: getRiskColor(selectedScenarioData.risk),
-                backgroundColor: '#ffffff',
-                border: `1px solid ${getRiskColor(selectedScenarioData.risk)}20`,
+                backgroundColor: getRiskColor(selectedScenarioData.risk) + '20',
+                border: `1px solid ${getRiskColor(selectedScenarioData.risk)}60`,
                 marginBottom: '0.5rem'
               }}>
                 {selectedScenarioData.risk} RISK
               </div>
-              <p style={{ fontSize: '0.875rem', color: '#374151', margin: 0 }}>
+              <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', margin: 0 }}>
                 {selectedScenarioData.description}
               </p>
-              <p style={{ fontSize: '0.75rem', color: '#6b7280', marginTop: '0.5rem', margin: 0 }}>
+              <p style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', marginTop: '0.5rem', margin: 0 }}>
                 Duration: {selectedScenarioData.duration}s
               </p>
             </div>
@@ -284,7 +310,7 @@ const MockTwilioSimulator: React.FC = () => {
             style={{
               width: '100%',
               padding: '0.75rem 1rem',
-              backgroundColor: simulation.isRunning ? '#dc2626' : '#2563eb',
+              backgroundColor: simulation.isRunning ? 'var(--color-critical)' : 'var(--color-accent)',
               color: '#ffffff',
               border: 'none',
               borderRadius: '8px',
@@ -296,15 +322,15 @@ const MockTwilioSimulator: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'center',
               gap: '0.5rem',
-              transition: 'background-color 0.2s'
+              transition: 'var(--transition-base)'
             }}
             onMouseEnter={(e) => {
               if (selectedScenario) {
-                e.currentTarget.style.backgroundColor = simulation.isRunning ? '#b91c1c' : '#1d4ed8';
+                e.currentTarget.style.opacity = '0.9';
               }
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = simulation.isRunning ? '#dc2626' : '#2563eb';
+              e.currentTarget.style.opacity = !selectedScenario ? '0.5' : '1';
             }}
           >
             {simulation.isRunning ? (
@@ -324,8 +350,8 @@ const MockTwilioSimulator: React.FC = () => {
             <div style={{ 
               marginTop: '1rem',
               padding: '0.75rem',
-              backgroundColor: '#f0fdf4',
-              border: '1px solid #bbf7d0',
+              backgroundColor: getRiskBgColor('LOW'),
+              border: `1px solid ${getRiskColor('LOW')}40`,
               borderRadius: '6px',
               display: 'flex',
               alignItems: 'center',
@@ -335,10 +361,10 @@ const MockTwilioSimulator: React.FC = () => {
                 width: '8px',
                 height: '8px',
                 borderRadius: '50%',
-                backgroundColor: '#16a34a',
+                backgroundColor: 'var(--color-accent)',
                 animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite'
               }} />
-              <span style={{ fontSize: '0.875rem', color: '#166534', fontWeight: '500' }}>
+              <span style={{ fontSize: '0.875rem', color: 'var(--color-accent)', fontWeight: '500' }}>
                 Call in progress... {simulation.currentTime}s
               </span>
             </div>
@@ -351,24 +377,24 @@ const MockTwilioSimulator: React.FC = () => {
           {voiceCloneAlert && (
             <div style={{
               padding: '1.5rem',
-              backgroundColor: '#fffbeb',
-              border: '2px solid #fbbf24',
+              backgroundColor: 'var(--color-warn)' + '15',
+              border: '2px solid var(--color-warn)',
               borderRadius: '12px',
               marginBottom: '1.5rem'
             }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '1rem' }}>
                 <div style={{
                   padding: '0.5rem',
-                  backgroundColor: '#fef3c7',
+                  backgroundColor: 'var(--color-warn)' + '25',
                   borderRadius: '8px'
                 }}>
-                  <AlertCircle size={24} style={{ color: '#d97706' }} />
+                  <AlertCircle size={24} style={{ color: 'var(--color-warn)' }} />
                 </div>
                 <div style={{ flex: 1 }}>
                   <h3 style={{ 
                     fontSize: '1.125rem',
                     fontWeight: '700',
-                    color: '#92400e',
+                    color: 'var(--color-warn)',
                     margin: 0,
                     marginBottom: '0.5rem'
                   }}>
@@ -376,7 +402,7 @@ const MockTwilioSimulator: React.FC = () => {
                   </h3>
                   <p style={{ 
                     fontSize: '0.875rem',
-                    color: '#78350f',
+                    color: 'var(--color-text-muted)',
                     margin: 0,
                     marginBottom: '0.75rem'
                   }}>
@@ -385,21 +411,21 @@ const MockTwilioSimulator: React.FC = () => {
                   <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
                     <div style={{
                       padding: '0.5rem 0.75rem',
-                      backgroundColor: '#ffffff',
-                      border: '1px solid #fbbf24',
+                      backgroundColor: 'var(--color-panel)',
+                      border: '1px solid var(--color-warn)',
                       borderRadius: '6px'
                     }}>
-                      <span style={{ fontSize: '0.75rem', color: '#78350f', fontWeight: '500' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--color-text)', fontWeight: '500' }}>
                         Detection Method: {voiceCloneAlert.method}
                       </span>
                     </div>
                     <div style={{
                       padding: '0.5rem 0.75rem',
-                      backgroundColor: '#ffffff',
-                      border: '1px solid #fbbf24',
+                      backgroundColor: 'var(--color-panel)',
+                      border: '1px solid var(--color-warn)',
                       borderRadius: '6px'
                     }}>
-                      <span style={{ fontSize: '0.75rem', color: '#78350f', fontWeight: '500' }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--color-text)', fontWeight: '500' }}>
                         Confidence: {(voiceCloneAlert.confidence * 100).toFixed(0)}%
                       </span>
                     </div>
@@ -411,21 +437,22 @@ const MockTwilioSimulator: React.FC = () => {
 
           {/* Events Timeline */}
           <div style={{
-            backgroundColor: '#ffffff',
+            backgroundColor: 'var(--color-panel)',
             borderRadius: '12px',
-            border: '1px solid #e5e7eb',
-            padding: '1.5rem'
+            border: '1px solid var(--color-border)',
+            padding: '1.5rem',
+            boxShadow: 'var(--shadow-panel)'
           }}>
             <h2 style={{ 
               fontSize: '1.125rem',
               fontWeight: '600',
-              color: '#111827',
+              color: 'var(--color-text)',
               marginBottom: '1rem',
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem'
             }}>
-              <Phone size={20} style={{ color: '#6b7280' }} />
+              <Phone size={20} style={{ color: 'var(--color-accent)' }} />
               Call Events Timeline
             </h2>
 
@@ -433,7 +460,7 @@ const MockTwilioSimulator: React.FC = () => {
               <div style={{
                 padding: '3rem 1rem',
                 textAlign: 'center',
-                color: '#9ca3af'
+                color: 'var(--color-text-muted)'
               }}>
                 <Radio size={48} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
                 <p style={{ fontSize: '0.875rem', margin: 0 }}>
@@ -451,8 +478,8 @@ const MockTwilioSimulator: React.FC = () => {
                     style={{
                       padding: '0.875rem',
                       marginBottom: '0.5rem',
-                      backgroundColor: '#f9fafb',
-                      border: '1px solid #e5e7eb',
+                      backgroundColor: 'var(--color-bg)',
+                      border: '1px solid var(--color-border)',
                       borderRadius: '8px',
                       fontSize: '0.875rem'
                     }}
@@ -461,23 +488,24 @@ const MockTwilioSimulator: React.FC = () => {
                       <span style={{
                         display: 'inline-block',
                         padding: '0.125rem 0.5rem',
-                        backgroundColor: '#e5e7eb',
+                        backgroundColor: 'var(--color-panel)',
                         borderRadius: '4px',
                         fontSize: '0.75rem',
                         fontWeight: '600',
-                        color: '#374151'
+                        color: 'var(--color-accent)',
+                        border: '1px solid var(--color-border)'
                       }}>
                         {event.time}s
                       </span>
                       <span style={{
                         fontWeight: '600',
-                        color: '#111827',
+                        color: 'var(--color-text)',
                         textTransform: 'capitalize'
                       }}>
                         {event.type.replace(/_/g, ' ')}
                       </span>
                     </div>
-                    <div style={{ color: '#6b7280', marginLeft: '3.5rem' }}>
+                    <div style={{ color: 'var(--color-text-muted)', marginLeft: '3.5rem' }}>
                       {event.text && <p style={{ margin: 0 }}>"{event.text}"</p>}
                       {event.message && <p style={{ margin: 0 }}>{event.message}</p>}
                       {event.category && (
@@ -519,7 +547,7 @@ const MockTwilioSimulator: React.FC = () => {
                       }}>
                         Final Assessment
                       </h3>
-                      <p style={{ fontSize: '0.875rem', color: '#6b7280', margin: 0 }}>
+                      <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', margin: 0 }}>
                         Call analysis complete
                       </p>
                     </div>

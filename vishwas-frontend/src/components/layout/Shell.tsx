@@ -28,6 +28,10 @@ const PAGE_META: Record<NavItem, { title: string; subtitle: string }> = {
     title: 'Live Voice Detection',
     subtitle: 'Real-time streaming voice spoof detection using your microphone.',
   },
+  'mock-simulator': {
+    title: 'Mock Simulator',
+    subtitle: 'Test fraud detection with realistic call scenarios and voice clone simulations.',
+  },
   settings: {
     title: 'Privacy & Settings',
     subtitle: 'Manage data handling policies, connection status, and interface preferences.',
