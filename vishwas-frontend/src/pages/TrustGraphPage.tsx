@@ -5,6 +5,7 @@ import {
   LoaderIcon, SearchIcon, RefreshCwIcon, PhoneIcon, UploadIcon,
   AlertCircleIcon,
 } from 'lucide-react'
+import { InteractiveTrustGraph } from '../components/InteractiveTrustGraph'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -73,7 +74,7 @@ function trustColor(trust: string | undefined): string {
 function layoutNodes(contacts: Contact[], width: number, height: number): GraphNode[] {
   const cx = width / 2
   const cy = height / 2
-  const radius = Math.min(width, height) * 0.35
+  const radius = Math.min(width, height) * 0.32
   return contacts.map((c, i) => {
     const angle = (i / contacts.length) * 2 * Math.PI - Math.PI / 2
     return {
@@ -84,199 +85,10 @@ function layoutNodes(contacts: Contact[], width: number, height: number): GraphN
       trust_level: c.trust_level || 'high',
       x: cx + radius * Math.cos(angle),
       y: cy + radius * Math.sin(angle),
-      vx: 0, vy: 0,
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
     }
   })
-}
-
-// ── Trust Graph Canvas ────────────────────────────────────────────────────────
-
-function TrustGraphCanvas({
-  nodes,
-  selected,
-  onSelect,
-}: {
-  nodes: GraphNode[]
-  selected: string | null
-  onSelect: (id: string) => void
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const animRef = useRef<number>(0)
-  const nodesRef = useRef(nodes)
-  nodesRef.current = nodes
-
-  const draw = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')!
-    const W = canvas.width
-    const H = canvas.height
-    ctx.clearRect(0, 0, W, H)
-
-    const cx = W / 2
-    const cy = H / 2
-
-    // Draw edges
-    nodesRef.current.forEach(n => {
-      ctx.beginPath()
-      ctx.moveTo(cx, cy)
-      ctx.lineTo(n.x, n.y)
-      ctx.strokeStyle = n.trust_level === 'low'
-        ? 'rgba(239,68,68,0.5)'
-        : n.trust_level === 'medium'
-        ? 'rgba(245,158,11,0.4)'
-        : n.enrolled
-        ? 'rgba(16,185,129,0.4)'
-        : 'rgba(156,163,175,0.25)'
-      ctx.lineWidth = n.trust_level === 'low' ? 2.5 : n.enrolled ? 2 : 1.5
-      ctx.setLineDash(n.trust_level === 'low' ? [6, 3] : n.enrolled ? [] : [4, 4])
-      ctx.stroke()
-      ctx.setLineDash([])
-    })
-
-    // Draw center "You" node
-    ctx.beginPath()
-    ctx.arc(cx, cy, 26, 0, Math.PI * 2)
-    ctx.fillStyle = '#10b981'
-    ctx.fill()
-    ctx.strokeStyle = '#16a34a'
-    ctx.lineWidth = 2
-    ctx.stroke()
-    
-    // Outer glow ring
-    ctx.beginPath()
-    ctx.arc(cx, cy, 32, 0, Math.PI * 2)
-    ctx.strokeStyle = 'rgba(16,185,129,0.3)'
-    ctx.lineWidth = 2
-    ctx.stroke()
-    
-    ctx.fillStyle = '#fff'
-    ctx.font = 'bold 12px Inter, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('YOU', cx, cy)
-
-    // Draw contact nodes
-    nodesRef.current.forEach(n => {
-      const isSelected = n.id === selected
-      const color = trustColor(n.trust_level)
-      const r = isSelected ? 24 : 20
-
-      // Glow for selected
-      if (isSelected) {
-        ctx.beginPath()
-        ctx.arc(n.x, n.y, r + 10, 0, Math.PI * 2)
-        ctx.fillStyle = `${color}30`
-        ctx.fill()
-      }
-
-      // Node background with gradient
-      const gradient = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r)
-      gradient.addColorStop(0, '#1e293b')
-      gradient.addColorStop(1, '#0f172a')
-      
-      ctx.beginPath()
-      ctx.arc(n.x, n.y, r, 0, Math.PI * 2)
-      ctx.fillStyle = gradient
-      ctx.fill()
-      
-      // Node border
-      ctx.strokeStyle = color
-      ctx.lineWidth = isSelected ? 3 : 2
-      ctx.stroke()
-
-      // Initials
-      const initials = n.label.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
-      ctx.fillStyle = color
-      ctx.font = `${isSelected ? 'bold' : '600'} ${isSelected ? 13 : 11}px Inter, sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(initials, n.x, n.y)
-
-      // Label below
-      ctx.fillStyle = isSelected ? '#f9fafb' : '#cbd5e1'
-      ctx.font = `${isSelected ? '600' : '500'} 11px Inter, sans-serif`
-      ctx.fillText(n.label.split(' ')[0], n.x, n.y + r + 14)
-
-      // Status indicator (top-right corner of node)
-      if (n.trust_level === 'low') {
-        // Red warning dot for flagged contacts
-        ctx.beginPath()
-        ctx.arc(n.x + r - 5, n.y - r + 5, 6, 0, Math.PI * 2)
-        ctx.fillStyle = '#ef4444'
-        ctx.fill()
-        ctx.strokeStyle = '#0f172a'
-        ctx.lineWidth = 2
-        ctx.stroke()
-        // Exclamation mark
-        ctx.fillStyle = '#fff'
-        ctx.font = 'bold 8px Inter, sans-serif'
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText('!', n.x + r - 5, n.y - r + 5)
-      } else if (n.enrolled) {
-        // Green check dot for enrolled contacts
-        ctx.beginPath()
-        ctx.arc(n.x + r - 5, n.y - r + 5, 5, 0, Math.PI * 2)
-        ctx.fillStyle = '#10b981'
-        ctx.fill()
-        ctx.strokeStyle = '#0f172a'
-        ctx.lineWidth = 2
-        ctx.stroke()
-      } else if (n.trust_level === 'medium') {
-        // Orange warning dot for suspicious
-        ctx.beginPath()
-        ctx.arc(n.x + r - 5, n.y - r + 5, 5, 0, Math.PI * 2)
-        ctx.fillStyle = '#f59e0b'
-        ctx.fill()
-        ctx.strokeStyle = '#0f172a'
-        ctx.lineWidth = 2
-        ctx.stroke()
-      }
-    })
-  }, [selected])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const resize = () => {
-      canvas.width = canvas.offsetWidth * window.devicePixelRatio
-      canvas.height = canvas.offsetHeight * window.devicePixelRatio
-      const ctx = canvas.getContext('2d')!
-      ctx.scale(window.devicePixelRatio, window.devicePixelRatio)
-    }
-    resize()
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  }, [])
-
-  useEffect(() => {
-    const loop = () => { draw(); animRef.current = requestAnimationFrame(loop) }
-    animRef.current = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(animRef.current)
-  }, [draw])
-
-  // Click detection
-  function handleClick(e: React.MouseEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current!
-    const rect = canvas.getBoundingClientRect()
-    const mx = e.clientX - rect.left
-    const my = e.clientY - rect.top
-    for (const n of nodesRef.current) {
-      const dx = mx - n.x
-      const dy = my - n.y
-      if (Math.sqrt(dx * dx + dy * dy) < 20) { onSelect(n.id); return }
-    }
-    onSelect('')
-  }
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: '100%', height: '100%', cursor: 'pointer', borderRadius: 12 }}
-      onClick={handleClick}
-    />
-  )
 }
 
 // ── Add Contact Modal ─────────────────────────────────────────────────────────
@@ -613,7 +425,7 @@ export function TrustGraphPage() {
               </button>
             </div>
           ) : (
-            <TrustGraphCanvas
+            <InteractiveTrustGraph
               nodes={nodes}
               selected={selected}
               onSelect={id => setSelected(id || null)}
