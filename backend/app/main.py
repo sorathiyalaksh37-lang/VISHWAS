@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.logging import setup_logging
 from app.database.session import init_db
-from app.api.routes import health, calls, auth, analyze, live_analysis
+from app.api.routes import health, calls, auth, analyze, live_analysis, mock_twilio
 
 # Setup logging
 logger = setup_logging()
@@ -103,6 +103,7 @@ app.include_router(auth.router, prefix="/api/v1", tags=["Authentication"])  # Ph
 app.include_router(analyze.router, prefix="/api/v1", tags=["Analysis"])  # M2 routes
 app.include_router(calls.router, prefix="/api/v1", tags=["Calls (legacy)"])  # backward compat
 app.include_router(live_analysis.router, prefix="/api/v1", tags=["Live Analysis"])
+app.include_router(mock_twilio.router, prefix="/api/v1", tags=["Mock Twilio"])
 
 
 @app.exception_handler(Exception)

@@ -11,6 +11,19 @@ import {
 import { apiClient, type AnalysisReportResponse } from '../services/api'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const TOKEN_KEY = 'vishwas:auth_token'
+
+// Helper to get auth headers
+function getAuthHeaders(): Record<string, string> {
+  const token = localStorage.getItem(TOKEN_KEY)
+  const headers: Record<string, string> = {
+    'Accept': 'application/json',
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+  return headers
+}
 
 interface TrustImpactResult {
   updated: { contact_id: string; name: string; old_trust: string; new_trust: string }[]
@@ -338,7 +351,10 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
         const lvl = (data.level || '').toUpperCase()
         if (lvl === 'HIGH' || lvl === 'CRITICAL') {
           try {
-            const res = await fetch(`${API_BASE}/calls/${callId}/apply-trust-impact`, { method: 'POST' })
+            const res = await fetch(`${API_BASE}/calls/${callId}/apply-trust-impact`, { 
+              method: 'POST',
+              headers: getAuthHeaders()
+            })
             if (res.ok) {
               const impact: TrustImpactResult = await res.json()
               if (impact.updated.length > 0) setTrustImpact(impact)

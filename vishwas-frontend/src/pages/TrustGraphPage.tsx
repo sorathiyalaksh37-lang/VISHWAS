@@ -35,6 +35,19 @@ interface GraphNode {
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const TOKEN_KEY = 'vishwas:auth_token'
+
+// Helper to get auth headers
+function getAuthHeaders(): Record<string, string> {
+  const token = localStorage.getItem(TOKEN_KEY)
+  const headers: Record<string, string> = {
+    'Accept': 'application/json',
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+  return headers
+}
 
 const RELATION_OPTIONS = [
   'Mother', 'Father', 'Spouse', 'Sibling', 'Child',
@@ -267,7 +280,10 @@ function AddContactModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
     const nums = numbers.filter(n => n.trim()).join(',')
     const url = `${API_BASE}/contacts?name=${encodeURIComponent(name.trim())}${relation ? `&relation=${encodeURIComponent(relation)}` : ''}${nums ? `&saved_numbers=${encodeURIComponent(nums)}` : ''}`
     try {
-      const r = await fetch(url, { method: 'POST' })
+      const r = await fetch(url, { 
+        method: 'POST',
+        headers: getAuthHeaders()
+      })
       if (!r.ok) throw new Error(await r.text())
       onAdded()
       onClose()
@@ -369,7 +385,16 @@ function EnrollModal({ contact, onClose, onEnrolled }: {
     const fd = new FormData()
     fd.append('file', file)
     try {
-      const r = await fetch(`${API_BASE}/contacts/${contact.contact_id}/voiceprint`, { method: 'POST', body: fd })
+      const token = localStorage.getItem(TOKEN_KEY)
+      const headers: HeadersInit = {}
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`
+      }
+      const r = await fetch(`${API_BASE}/contacts/${contact.contact_id}/voiceprint`, { 
+        method: 'POST', 
+        headers,
+        body: fd 
+      })
       const data = await r.json()
       setResult(data)
       if (data.enrolled) onEnrolled()
@@ -468,7 +493,9 @@ export function TrustGraphPage() {
   async function fetchContacts() {
     setLoading(true); setError('')
     try {
-      const r = await fetch(`${API_BASE}/contacts`)
+      const r = await fetch(`${API_BASE}/contacts`, {
+        headers: getAuthHeaders()
+      })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const data: Contact[] = await r.json()
       setContacts(data)
