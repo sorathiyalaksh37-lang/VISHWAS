@@ -260,6 +260,17 @@
   line-height: 1;
 }
 
+/* Connected state styling */
+.topbar__status--connected {
+  border-color: var(--color-accent);
+  background-color: rgba(16, 185, 129, 0.1);
+  color: var(--color-accent);
+}
+
+.topbar__status--connected .topbar__status-icon {
+  color: var(--color-accent);
+}
+
 /* ──────────────────────────────────────────────────────────────
    Overview — empty state
    ────────────────────────────────────────────────────────────── */
