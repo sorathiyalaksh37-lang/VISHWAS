@@ -216,26 +216,67 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   // WebRTC Audio Streaming (PCM 16-bit 16kHz Mono)
   async function startAudioCapture(_sid: string) {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000, channelCount: 1 } })
+      console.log('[Audio] Requesting microphone access...')
+      
+      // Request microphone with specific constraints for best compatibility
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+          sampleRate: { ideal: 16000 },
+          channelCount: { ideal: 1 },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      })
+      
+      console.log('[Audio] Microphone access granted')
       mediaStreamRef.current = stream
 
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 })
+      // Create audio context (may use different sample rate)
+      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+      console.log('[Audio] AudioContext created, sample rate:', audioCtx.sampleRate)
       audioContextRef.current = audioCtx
 
       const source = audioCtx.createMediaStreamSource(stream)
-      // Buffer size 4096 = ~256ms chunk at 16kHz
+      
+      // Buffer size 4096 = ~256ms chunk at 16kHz (or proportional for other rates)
       const processor = audioCtx.createScriptProcessor(4096, 1, 1)
       scriptProcessorRef.current = processor
 
+      let chunksProcessed = 0
       processor.onaudioprocess = (e) => {
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
 
         const inputData = e.inputBuffer.getChannelData(0)
-        // Convert Float32 to 16-bit PCM
-        const pcm16 = new Int16Array(inputData.length)
-        for (let i = 0; i < inputData.length; i++) {
-          const s = Math.max(-1, Math.min(1, inputData[i]))
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+        
+        // Resample if needed (most browsers use 48kHz, we need 16kHz)
+        const targetRate = 16000
+        const sourceRate = audioCtx.sampleRate
+        let pcm16: Int16Array
+        
+        if (sourceRate !== targetRate) {
+          // Simple downsampling by decimation
+          const ratio = sourceRate / targetRate
+          const targetLength = Math.floor(inputData.length / ratio)
+          const resampled = new Float32Array(targetLength)
+          
+          for (let i = 0; i < targetLength; i++) {
+            resampled[i] = inputData[Math.floor(i * ratio)]
+          }
+          
+          // Convert to 16-bit PCM
+          pcm16 = new Int16Array(targetLength)
+          for (let i = 0; i < targetLength; i++) {
+            const s = Math.max(-1, Math.min(1, resampled[i]))
+            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+          }
+        } else {
+          // Convert Float32 to 16-bit PCM directly
+          pcm16 = new Int16Array(inputData.length)
+          for (let i = 0; i < inputData.length; i++) {
+            const s = Math.max(-1, Math.min(1, inputData[i]))
+            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+          }
         }
 
         // Pack 16-byte binary header:
@@ -252,7 +293,7 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
         const view = new DataView(headerBuffer)
         view.setUint32(0, seq, true)
         view.setBigUint64(4, nowMs, true)
-        view.setUint16(12, 16000, true)
+        view.setUint16(12, targetRate, true)
         view.setUint8(14, 1)
         view.setUint8(15, 0) // PCM_16BIT
 
@@ -262,13 +303,33 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
         combined.set(new Uint8Array(pcm16.buffer), 16)
 
         wsRef.current.send(combined.buffer)
+        
+        chunksProcessed++
+        if (chunksProcessed % 10 === 0) {
+          console.log(`[Audio] Sent ${chunksProcessed} chunks (${(pcm16.byteLength / 1024).toFixed(1)}KB each)`)
+        }
       }
 
       source.connect(processor)
       processor.connect(audioCtx.destination)
+      
+      console.log('[Audio] Audio capture started successfully')
+      
+      // Show success notification
+      setWarnings(prev => [...prev, 'Microphone active - voice capture started'])
+      
     } catch (err) {
       console.error('Microphone capture error:', err)
-      alert('Could not access microphone for live audio streaming. Running in non-audio companion mode.')
+      
+      // Update error state
+      setConnectionError(
+        'Could not access microphone. Please grant microphone permission and try again. ' +
+        'Running in non-audio mode instead.'
+      )
+      
+      // Fallback to non-audio mode
+      setMode('non_audio')
+      setAudioAuthorized(false)
     }
   }
 

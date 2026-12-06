@@ -33,6 +33,7 @@ export function VoiceDetectionPage() {
   const bufferPositionRef = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationFrameRef = useRef<number | null>(null)
+  const keepAliveIntervalRef = useRef<number | null>(null)
 
   // Convert Float32 PCM to Int16
   function float32ToInt16(float32Array: Float32Array): Int16Array {
@@ -100,6 +101,48 @@ export function VoiceDetectionPage() {
     }
   }, [waveformData, recording])
 
+  // Keep AudioContext alive when tab is in background
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.hidden && audioContextRef.current && recording) {
+        console.log('[VoiceDetection] Tab hidden - ensuring AudioContext stays active')
+        
+        // Resume AudioContext if it got suspended
+        if (audioContextRef.current.state === 'suspended') {
+          console.log('[VoiceDetection] Resuming suspended AudioContext')
+          audioContextRef.current.resume().catch(err => {
+            console.error('[VoiceDetection] Failed to resume AudioContext:', err)
+          })
+        }
+      } else if (!document.hidden && recording) {
+        console.log('[VoiceDetection] Tab visible - AudioContext running')
+      }
+    }
+
+    // Listen for visibility changes
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    // Keep-alive interval to prevent AudioContext suspension
+    if (recording) {
+      keepAliveIntervalRef.current = window.setInterval(() => {
+        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+          console.log('[VoiceDetection] Keep-alive: resuming AudioContext')
+          audioContextRef.current.resume().catch(err => {
+            console.error('[VoiceDetection] Keep-alive resume failed:', err)
+          })
+        }
+      }, 1000) // Check every second
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (keepAliveIntervalRef.current) {
+        clearInterval(keepAliveIntervalRef.current)
+        keepAliveIntervalRef.current = null
+      }
+    }
+  }, [recording])
+
   // Audio processing callback
   async function processAudio(audioData: Float32Array) {
     // Update waveform data for visualization
@@ -108,14 +151,10 @@ export function VoiceDetectionPage() {
     // Convert to Int16 and buffer
     const int16Data = float32ToInt16(audioData)
     const bytes = new Uint8Array(int16Data.buffer)
-    
-    console.log('[VoiceDetection] Processing audio: input samples:', audioData.length, 'bytes:', bytes.length)
 
     // Add to buffer
     const buffer = bufferRef.current
     let position = bufferPositionRef.current
-    
-    console.log('[VoiceDetection] Buffer position before:', position, '/ target:', CHUNK_SIZE_BYTES)
 
     for (let i = 0; i < bytes.length; i++) {
       buffer[position++] = bytes[i]
@@ -126,26 +165,13 @@ export function VoiceDetectionPage() {
         bufferPositionRef.current = 0
         position = 0
 
-        console.log('[VoiceDetection] Chunk ready, size:', chunk.length, 'bytes')
-        
-        // Send chunk to backend
-        // Note: Partial chunks (< 48000 bytes) are dropped when recording stops.
-        // This is expected behavior as the backend requires exactly 48000 bytes per chunk.
+        // Send chunk to backend (continues even when tab is in background)
         if (sessionId) {
           try {
             const blob = new Blob([chunk], { type: 'application/octet-stream' })
-            console.log('[VoiceDetection] Sending chunk to backend, session:', sessionId, 'blob size:', blob.size)
             const response = await apiClient.sendVoiceChunk(sessionId, blob)
-            console.log('[VoiceDetection] Chunk response:', response)
 
             if (response) {
-              console.log('[VoiceDetection] Updating UI with response:', {
-                spoofProb: response.spoof_prob,
-                confidence: response.confidence,
-                label: response.label,
-                chunksProcessed: response.chunks_processed
-              })
-              
               setSpoofProb(response.spoof_prob)
               setConfidence(response.confidence)
               setChunksProcessed(response.chunks_processed)
@@ -154,11 +180,7 @@ export function VoiceDetectionPage() {
                 setStatus('analyzing')
               }
             } else {
-              // Network error or non-404 failure
               console.error('[VoiceDetection] No response from backend')
-              setStatus('error')
-              setErrorMsg('Network error - check backend connection')
-              stopRecording()
             }
           } catch (error) {
             console.error('Error sending chunk:', error)
@@ -167,11 +189,7 @@ export function VoiceDetectionPage() {
             if (error instanceof Error && error.message.includes('404')) {
               setStatus('error')
               setErrorMsg('Session expired - please restart')
-              stopRecording()
-            } else {
-              setStatus('error')
-              setErrorMsg('Failed to send audio chunk')
-              stopRecording()
+              await stopRecording()
             }
           }
         }
@@ -184,7 +202,7 @@ export function VoiceDetectionPage() {
   // Start recording
   async function startRecording() {
     try {
-      console.log('[VoiceDetection] Starting recording...')
+      console.log('[VoiceDetection] 🎤 Starting recording...')
       setStatus('requesting-mic')
       setErrorMsg('')
       setSpoofProb(null)
@@ -192,26 +210,20 @@ export function VoiceDetectionPage() {
       setChunksProcessed(0)
       bufferPositionRef.current = 0
 
-      // Start streaming session
-      console.log('[VoiceDetection] Calling startVoiceStream...')
+      // Start streaming session on backend
       const session = await apiClient.startVoiceStream()
-      console.log('[VoiceDetection] Session response:', session)
       
       if (!session) {
-        console.error('[VoiceDetection] No session returned from backend')
         setStatus('error')
         setErrorMsg('Failed to start session - backend unavailable')
         return
       }
 
       setSessionId(session.session_id)
-      console.log('[VoiceDetection] Session ID set:', session.session_id)
+      console.log('[VoiceDetection] ✓ Session created:', session.session_id)
 
-      // Request microphone access
-      console.log('[VoiceDetection] Requesting microphone access...')
-      
-      // Try with ideal constraints first, fallback to basic if needed
-      let stream: MediaStream | null = null
+      // Request microphone access with fallback
+      let stream: MediaStream
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -219,102 +231,75 @@ export function VoiceDetectionPage() {
             channelCount: { ideal: CHANNELS },
             echoCancellation: true,
             noiseSuppression: false,
-            autoGainControl: false, // Disable AGC to prevent audio being muted
+            autoGainControl: false,
           },
         })
-        console.log('[VoiceDetection] ✓ Microphone access granted with ideal constraints')
+        console.log('[VoiceDetection] ✓ Microphone access granted (ideal constraints)')
       } catch (err) {
-        console.warn('[VoiceDetection] Ideal constraints failed, trying basic audio...', err)
-        // Fallback to basic audio if ideal constraints don't work
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-        })
-        console.log('[VoiceDetection] ✓ Microphone access granted with basic constraints')
-      }
-      
-      if (!stream) {
-        throw new Error('Failed to get media stream')
-      }
-      
-      // Check audio tracks
-      const audioTracks = stream.getAudioTracks()
-      console.log('[VoiceDetection] Audio tracks:', audioTracks.length)
-      if (audioTracks.length > 0) {
-        const settings = audioTracks[0].getSettings()
-        console.log('[VoiceDetection] Track settings:', {
-          sampleRate: settings.sampleRate,
-          channelCount: settings.channelCount,
-          deviceId: settings.deviceId
-        })
+        console.warn('[VoiceDetection] Ideal constraints failed, trying basic audio...')
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        console.log('[VoiceDetection] ✓ Microphone access granted (basic constraints)')
       }
 
       mediaStreamRef.current = stream
 
-      // Create audio context
+      // Create audio context at target sample rate
       const audioContext = new AudioContext({ sampleRate: SAMPLE_RATE })
       audioContextRef.current = audioContext
       
-      // CRITICAL FIX: Resume AudioContext (browser security requirement)
+      // CRITICAL: Resume AudioContext if suspended (browser security)
       if (audioContext.state === 'suspended') {
-        console.log('[VoiceDetection] AudioContext suspended, resuming...')
         await audioContext.resume()
       }
       
-      console.log('[VoiceDetection] AudioContext state after resume:', audioContext.state, 'sampleRate:', audioContext.sampleRate)
+      console.log('[VoiceDetection] ✓ AudioContext created, state:', audioContext.state, 'rate:', audioContext.sampleRate + 'Hz')
 
+      // Create audio pipeline
       const source = audioContext.createMediaStreamSource(stream)
-      console.log('[VoiceDetection] MediaStreamSource created')
-
-      // Create processor node (4096 buffer size)
-      // Note: ScriptProcessorNode is deprecated in favor of AudioWorkletNode, but we use it here
-      // for broader cross-browser compatibility. AudioWorklet requires a separate worklet module
-      // file which adds build complexity. Modern browsers still support ScriptProcessorNode.
       const processor = audioContext.createScriptProcessor(4096, CHANNELS, CHANNELS)
       processorRef.current = processor
-      
-      console.log('[VoiceDetection] Processor created, buffer size: 4096')
 
       processor.onaudioprocess = (e: AudioProcessingEvent) => {
         const inputData = e.inputBuffer.getChannelData(0)
-        
-        // Check if actually receiving audio
-        const hasAudio = inputData.some(sample => Math.abs(sample) > 0.001)
-        if (!hasAudio) {
-          console.warn('[VoiceDetection] ⚠ Silence detected (all near-zero samples)')
-        } else {
-          const maxAmplitude = Math.max(...Array.from(inputData).map(Math.abs))
-          console.log('[VoiceDetection] Audio data received, length:', inputData.length, 'max amplitude:', maxAmplitude.toFixed(4))
-        }
-        
         processAudio(inputData)
       }
 
+      // Connect nodes: MediaStream → Processor → Destination
       source.connect(processor)
       processor.connect(audioContext.destination)
 
-      console.log('[VoiceDetection] Audio pipeline connected: MediaStream → Processor → Destination')
+      console.log('[VoiceDetection] ✓ Audio pipeline connected')
       
       setRecording(true)
       setStatus('listening')
-      console.log('[VoiceDetection] ✓ Recording started successfully')
+      
+      console.log('[VoiceDetection] 🎵 Recording active - continues in background!')
+      
     } catch (error) {
-      console.error('Error starting recording:', error)
+      console.error('[VoiceDetection] ❌ Error starting recording:', error)
       setStatus('error')
       
       if (error instanceof Error && error.name === 'NotAllowedError') {
-        setErrorMsg('Microphone permission denied')
+        setErrorMsg('Microphone permission denied. Please allow microphone access and try again.')
       } else if (error instanceof Error && error.name === 'NotFoundError') {
-        setErrorMsg('No microphone found')
+        setErrorMsg('No microphone found. Please connect a microphone and try again.')
       } else {
-        setErrorMsg('Failed to access microphone')
+        setErrorMsg('Failed to access microphone. Check your browser settings.')
       }
     }
   }
 
   // Stop recording
   async function stopRecording() {
+    console.log('[VoiceDetection] 🛑 Stopping recording...')
     setRecording(false)
     setStatus('idle')
+
+    // Clear keep-alive interval
+    if (keepAliveIntervalRef.current) {
+      clearInterval(keepAliveIntervalRef.current)
+      keepAliveIntervalRef.current = null
+    }
 
     // Reset buffer position to prevent stale buffer state on restart
     bufferPositionRef.current = 0
@@ -337,28 +322,32 @@ export function VoiceDetectionPage() {
       mediaStreamRef.current = null
     }
 
-    // Cleanup session
+    // Cleanup session on backend
     if (sessionId) {
       try {
         await apiClient.deleteVoiceStream(sessionId)
+        console.log('[VoiceDetection] ✓ Session cleaned up')
       } catch (error) {
-        console.error('Error deleting session:', error)
+        console.error('[VoiceDetection] Error deleting session:', error)
       }
       setSessionId(null)
     }
 
     // Reset waveform
     setWaveformData(new Float32Array(SAMPLE_RATE))
+    
+    console.log('[VoiceDetection] ✓ Recording stopped')
   }
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (recording) {
+        console.log('[VoiceDetection] Component unmounting - cleaning up')
         stopRecording()
       }
     }
-  }, [])
+  }, [recording])
 
   // Get status badge
   function getStatusBadge() {
@@ -514,7 +503,20 @@ export function VoiceDetectionPage() {
                 <p className="info-card__text" style={{ textAlign: 'center' }}>
                   Click <strong>Start Listening</strong> to begin live voice analysis.
                   Your audio is processed in real-time and sent to the backend for spoof detection.
+                  <br />
+                  <strong>Recording continues even when you switch tabs or minimize the browser.</strong>
                 </p>
+              </div>
+            )}
+
+            {/* Active recording notice */}
+            {recording && (
+              <div className="analysis-status analysis-status--success" role="status">
+                <CheckCircle2Icon size={16} className="analysis-status__icon" />
+                <div className="analysis-status__text">
+                  <strong>Recording Active</strong>
+                  <span> • Continues in background even if you switch tabs</span>
+                </div>
               </div>
             )}
           </div>
