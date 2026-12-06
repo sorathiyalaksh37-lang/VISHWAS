@@ -27,6 +27,13 @@ export function VoiceDetectionPage() {
   const [waveformData, setWaveformData] = useState<Float32Array>(new Float32Array(SAMPLE_RATE))
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [silenceDuration, setSilenceDuration] = useState(0)
+  
+  // Video recording state
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false)
+  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null)
+  const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null)
+  const [isProcessingVideo, setIsProcessingVideo] = useState(false)
+  const [analysisCallId, setAnalysisCallId] = useState<string | null>(null)
 
   const audioContextRef = useRef<AudioContext | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
@@ -38,6 +45,13 @@ export function VoiceDetectionPage() {
   const keepAliveIntervalRef = useRef<number | null>(null)
   const silenceCheckIntervalRef = useRef<number | null>(null)
   const lastSpeechTimeRef = useRef<number>(Date.now())
+  
+  // Video recording refs
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordedChunksRef = useRef<Blob[]>([])
+  const videoCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const videoStreamRef = useRef<MediaStream | null>(null)
+  const recordingStartTimeRef = useRef<number>(0)
 
   // Convert Float32 PCM to Int16
   function float32ToInt16(float32Array: Float32Array): Int16Array {
@@ -244,6 +258,9 @@ export function VoiceDetectionPage() {
       setConfidence('')
       setChunksProcessed(0)
       bufferPositionRef.current = 0
+      setRecordedVideoUrl(null)
+      setRecordedAudioBlob(null)
+      setAnalysisCallId(null)
 
       // Start streaming session on backend
       const session = await apiClient.startVoiceStream()
@@ -277,6 +294,9 @@ export function VoiceDetectionPage() {
       }
 
       mediaStreamRef.current = stream
+
+      // Start video recording with waveform
+      await startVideoRecording(stream)
 
       // Create audio context at target sample rate
       const audioContext = new AudioContext({ sampleRate: SAMPLE_RATE })
@@ -324,6 +344,180 @@ export function VoiceDetectionPage() {
     }
   }
 
+  // Start video recording with waveform visualization
+  async function startVideoRecording(audioStream: MediaStream) {
+    try {
+      console.log('[Video] Starting video recording with waveform...')
+      
+      // Create canvas for waveform visualization
+      const videoCanvas = document.createElement('canvas')
+      videoCanvas.width = 1280
+      videoCanvas.height = 720
+      videoCanvasRef.current = videoCanvas
+      
+      const ctx = videoCanvas.getContext('2d')
+      if (!ctx) throw new Error('Failed to get canvas context')
+      
+      recordingStartTimeRef.current = Date.now()
+      
+      // Draw waveform animation on canvas
+      let animationId: number
+      const drawVideoFrame = () => {
+        // Background
+        ctx.fillStyle = '#0f172a'
+        ctx.fillRect(0, 0, videoCanvas.width, videoCanvas.height)
+        
+        // Title
+        ctx.fillStyle = '#e2e8f0'
+        ctx.font = 'bold 48px Arial'
+        ctx.textAlign = 'center'
+        ctx.fillText('VISHWAS Voice Analysis', videoCanvas.width / 2, 80)
+        
+        // Timestamp
+        const elapsed = Math.floor((Date.now() - recordingStartTimeRef.current) / 1000)
+        const minutes = Math.floor(elapsed / 60)
+        const seconds = elapsed % 60
+        ctx.fillStyle = '#94a3b8'
+        ctx.font = '32px Arial'
+        ctx.fillText(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`, videoCanvas.width / 2, 140)
+        
+        // Waveform
+        const data = waveformData
+        ctx.strokeStyle = isSpeaking ? '#10b981' : '#3b82f6'
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        
+        const centerY = videoCanvas.height / 2
+        const waveHeight = 200
+        const sliceWidth = videoCanvas.width / data.length
+        let x = 0
+        
+        for (let i = 0; i < data.length; i++) {
+          const v = data[i]
+          const y = centerY + (v * waveHeight)
+          
+          if (i === 0) {
+            ctx.moveTo(x, y)
+          } else {
+            ctx.lineTo(x, y)
+          }
+          
+          x += sliceWidth
+        }
+        
+        ctx.stroke()
+        
+        // Voice status indicator
+        ctx.fillStyle = isSpeaking ? '#10b981' : '#64748b'
+        ctx.beginPath()
+        ctx.arc(videoCanvas.width / 2, videoCanvas.height - 100, 20, 0, Math.PI * 2)
+        ctx.fill()
+        
+        ctx.fillStyle = isSpeaking ? '#10b981' : '#94a3b8'
+        ctx.font = '28px Arial'
+        ctx.fillText(
+          isSpeaking ? '🎤 Voice Detected' : '🔇 No Speech',
+          videoCanvas.width / 2,
+          videoCanvas.height - 50
+        )
+        
+        if (isRecordingVideo) {
+          animationId = requestAnimationFrame(drawVideoFrame)
+        }
+      }
+      
+      drawVideoFrame()
+      
+      // Capture canvas stream
+      const videoStream = videoCanvas.captureStream(30) // 30 FPS
+      videoStreamRef.current = videoStream
+      
+      // Combine video stream with audio stream
+      const combinedStream = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioStream.getAudioTracks()
+      ])
+      
+      // Create MediaRecorder
+      const mediaRecorder = new MediaRecorder(combinedStream, {
+        mimeType: 'video/webm;codecs=vp8,opus',
+        videoBitsPerSecond: 2500000, // 2.5 Mbps
+        audioBitsPerSecond: 128000,  // 128 kbps
+      })
+      
+      mediaRecorderRef.current = mediaRecorder
+      recordedChunksRef.current = []
+      
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          recordedChunksRef.current.push(event.data)
+          console.log('[Video] Chunk recorded:', event.data.size, 'bytes')
+        }
+      }
+      
+      mediaRecorder.onstop = async () => {
+        console.log('[Video] Recording stopped, processing...')
+        setIsProcessingVideo(true)
+        
+        // Create video blob
+        const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' })
+        const videoUrl = URL.createObjectURL(videoBlob)
+        setRecordedVideoUrl(videoUrl)
+        
+        // Extract audio for analysis
+        const audioBlob = new Blob(recordedChunksRef.current, { type: 'audio/webm' })
+        setRecordedAudioBlob(audioBlob)
+        
+        console.log('[Video] ✓ Video ready:', videoBlob.size, 'bytes')
+        console.log('[Video] ✓ Extracting audio for analysis...')
+        
+        // Send for analysis
+        await analyzeRecording(audioBlob)
+        
+        setIsProcessingVideo(false)
+        setIsRecordingVideo(false)
+        
+        // Stop animation
+        if (animationId) {
+          cancelAnimationFrame(animationId)
+        }
+      }
+      
+      mediaRecorder.start(1000) // Record in 1-second chunks
+      setIsRecordingVideo(true)
+      
+      console.log('[Video] ✓ Video recording started')
+      
+    } catch (error) {
+      console.error('[Video] Failed to start video recording:', error)
+      setErrorMsg('Failed to start video recording')
+    }
+  }
+
+  // Analyze the recorded audio
+  async function analyzeRecording(audioBlob: Blob) {
+    try {
+      console.log('[Analysis] Uploading recording for analysis...')
+      
+      // Convert WebM to a format the backend expects (create a File object)
+      const audioFile = new File([audioBlob], 'live-recording.webm', { type: 'audio/webm' })
+      
+      const result = await apiClient.uploadRecording(audioFile)
+      
+      if (result) {
+        console.log('[Analysis] ✓ Upload successful, call_id:', result.call_id)
+        setAnalysisCallId(result.call_id)
+        setStatus('analyzing')
+      } else {
+        console.error('[Analysis] Upload failed')
+        setErrorMsg('Failed to upload recording for analysis')
+      }
+    } catch (error) {
+      console.error('[Analysis] Error analyzing recording:', error)
+      setErrorMsg('Analysis failed - check backend connection')
+    }
+  }
+
   // Stop recording
   async function stopRecording() {
     console.log('[VoiceDetection] 🛑 Stopping recording...')
@@ -331,6 +525,12 @@ export function VoiceDetectionPage() {
     setStatus('idle')
     setIsSpeaking(false)
     setSilenceDuration(0)
+
+    // Stop video recording
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      console.log('[Video] Stopping MediaRecorder...')
+      mediaRecorderRef.current.stop()
+    }
 
     // Clear keep-alive interval
     if (keepAliveIntervalRef.current) {
@@ -649,6 +849,73 @@ export function VoiceDetectionPage() {
                   </p>
                 </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Recorded Video & Analysis */}
+        {recordedVideoUrl && (
+          <div className="analyse-pipeline-card" style={{ padding: '2rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <CheckCircle2Icon size={20} className="text-emerald-400" />
+                <h3 className="text-lg font-semibold text-slate-200">📹 Recorded Session Video</h3>
+              </div>
+              
+              {/* Video Player */}
+              <video
+                src={recordedVideoUrl}
+                controls
+                style={{
+                  width: '100%',
+                  borderRadius: '12px',
+                  border: '2px solid rgb(51, 65, 85)',
+                  backgroundColor: '#000',
+                }}
+                aria-label="Recorded session video with waveform visualization"
+              />
+              
+              {/* Processing Status */}
+              {isProcessingVideo && (
+                <div className="analysis-status" style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)' }}>
+                  <RefreshCwIcon size={16} className="analysis-status__spinner" />
+                  <div className="analysis-status__text">
+                    <strong>Processing video and analyzing audio...</strong>
+                  </div>
+                </div>
+              )}
+              
+              {/* Analysis Status */}
+              {analysisCallId && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                  <div className="analysis-status analysis-status--success">
+                    <CheckCircle2Icon size={16} />
+                    <div className="analysis-status__text">
+                      <strong>Audio uploaded for analysis!</strong>
+                      <span> • Call ID: {analysisCallId}</span>
+                    </div>
+                  </div>
+                  
+                  {/* View Report Button */}
+                  <a
+                    href={`/analysis/${analysisCallId}`}
+                    className="btn-primary"
+                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}
+                  >
+                    📊 View Full Analysis Report
+                  </a>
+                  
+                  {/* Download Video Button */}
+                  <a
+                    href={recordedVideoUrl}
+                    download="vishwas-voice-analysis.webm"
+                    className="btn-ghost"
+                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}
+                  >
+                    💾 Download Video
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         )}
