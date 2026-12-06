@@ -32,6 +32,7 @@ function AppContent() {
   const [activeItem, setActiveItem] = useState<NavItem>('overview')
   const [showReport, setShowReport] = useState(false)
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null)
+  const [mountVoiceDetection, setMountVoiceDetection] = useState(false)
 
   // Apply / remove the compact-layout attribute on <html>
   useEffect(() => {
@@ -59,6 +60,9 @@ function AppContent() {
   // Reset the report sub-view when navigating away from the analyse page
   function handleNavigate(item: NavItem) {
     setActiveItem(item)
+    if (item === 'voice-detection') {
+      setMountVoiceDetection(true)
+    }
     if (item !== 'analyse' && item !== 'history') {
       setShowReport(false)
       setSelectedCallId(null)
@@ -69,7 +73,16 @@ function AppContent() {
   function renderPage() {
     switch (activeItem) {
       case 'overview':
-        return <Overview onNavigate={handleNavigate} />
+        return (
+          <Overview
+            onNavigate={handleNavigate}
+            onViewReport={(callId) => {
+              setSelectedCallId(callId)
+              setShowReport(true)
+              setActiveItem('history')
+            }}
+          />
+        )
       case 'trust-graph':
         return <TrustGraphPage />
       case 'live':
@@ -95,7 +108,7 @@ function AppContent() {
           <CallHistory onViewReport={(callId) => { setSelectedCallId(callId); setShowReport(true) }} />
         )
       case 'voice-detection':
-        return <VoiceDetectionPage />
+        return null
       case 'mock-simulator':
         return <MockTwilioSimulator />
       case 'settings':
@@ -106,7 +119,25 @@ function AppContent() {
   // Show main app without authentication
   return (
     <Shell activeItem={activeItem} onNavigate={handleNavigate}>
-      {renderPage()}
+      {activeItem !== 'voice-detection' && (
+        <div key={activeItem} className="page-transition">
+          {renderPage()}
+        </div>
+      )}
+      {mountVoiceDetection && (
+        <div
+          className={activeItem === 'voice-detection' ? 'page-transition' : undefined}
+          style={{ display: activeItem === 'voice-detection' ? 'block' : 'none' }}
+        >
+          <VoiceDetectionPage
+            onViewReport={(callId) => {
+              setSelectedCallId(callId)
+              setShowReport(true)
+              setActiveItem('history')
+            }}
+          />
+        </div>
+      )}
     </Shell>
   )
 }

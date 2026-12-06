@@ -38,19 +38,19 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-blue-900 to-slate-900">
-      <div className="w-full max-w-md p-8">
+    <div className="min-h-screen flex items-center justify-center bg-[#090D16] bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.12),transparent_55%)]">
+      <div className="w-full max-w-md p-8 page-transition">
         {/* Logo and Header */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-full mb-4">
-            <Shield className="w-8 h-8 text-white" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 bg-emerald-500/15 border border-emerald-500/40 shadow-lg shadow-emerald-500/10">
+            <Shield className="w-8 h-8 text-emerald-400" />
           </div>
-          <h1 className="text-3xl font-bold text-white mb-2">VISHWAS</h1>
-          <p className="text-slate-300">Voice Intelligence System for Heightened Awareness & Security</p>
+          <h1 className="text-3xl font-bold text-slate-50 tracking-wider mb-2">VISHWAS</h1>
+          <p className="text-slate-400 text-sm">Voice Intelligence System for Heightened Awareness &amp; Security</p>
         </div>
 
         {/* Auth Card */}
-        <div className="bg-white/10 backdrop-blur-lg rounded-lg shadow-2xl p-8 border border-white/20">
+        <div className="bg-[#101827]/95 backdrop-blur-lg rounded-xl shadow-2xl p-8 border border-[#223047]">
           <h2 className="text-2xl font-semibold text-white mb-6 text-center">
             {isRegisterMode ? 'Create Account' : 'Sign In'}
           </h2>

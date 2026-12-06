@@ -17,7 +17,7 @@
 - ✅ **Android mobile application** (Kotlin + Jetpack Compose)
 - ✅ **Database persistence** with backward compatibility
 
-**See [PHASE6_INTEGRATION_REPORT.md](./PHASE6_INTEGRATION_REPORT.md) for complete documentation.**
+**See [docs/architecture.md](./docs/architecture.md) and [docs/INTEGRATION.md](./docs/INTEGRATION.md) for complete documentation.**
 
 ---
 
@@ -321,10 +321,10 @@ Located in `android-app/` directory.
 
 ## 📚 Documentation
 
-- [Phase 6 Integration Report](./PHASE6_INTEGRATION_REPORT.md) - Complete architecture and verification
-- [Phase 5 Complete](./PHASE5_COMPLETE.md) - Security audit and test fixes
-- [Phase 4 Summary](./PHASE4_SUMMARY.md) - Voice anti-spoof integration
-- [Phase 2 Complete](./PHASE2_COMPLETE.md) - Trust Engine and Judge
+- [Architecture Overview](./docs/architecture.md) - Complete system architecture and pipeline
+- [API Contract](./docs/api_contract.md) - Backend endpoints and schemas
+- [Integration Guide](./docs/INTEGRATION.md) - Frontend, Android, and v3 contract guide
+- [Setup Guide](./docs/setup.md) - Local environment and configuration
 - [API Documentation](http://localhost:8000/docs) - Interactive OpenAPI docs
 
 ---

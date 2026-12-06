@@ -55,6 +55,7 @@ def _asr_result_to_dict(result: ASRResult, call_id: str) -> dict:
                 "language": seg.language,
                 "speaker": seg.speaker,
                 "confidence": seg.confidence,
+                "words": getattr(seg, "words", None) or None,
             }
             for seg in result.segments
         ],
@@ -261,6 +262,8 @@ class RealAnalysisService:
                         text=seg.text,
                         language=seg.language,
                         speaker=seg.speaker,
+                        confidence=seg.confidence,
+                        words=getattr(seg, "words", None) or None,
                     )
                     for seg in asr_result.segments
                 ]

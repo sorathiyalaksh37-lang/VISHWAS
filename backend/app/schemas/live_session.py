@@ -103,3 +103,23 @@ class WSEvent(BaseModel):
     type: str
     timestamp_ms: float = Field(default_factory=lambda: datetime.now(timezone.utc).timestamp() * 1000)
     data: Dict[str, Any] = Field(default_factory=dict)
+
+
+class IncomingCallSignalRequest(BaseModel):
+    """Signal representing an incoming call event from telephony/VoIP/companion."""
+    mode: SessionMode = Field("webrtc", description="Suggested detection mode (webrtc, non_audio, cellular)")
+    audio_authorized: bool = Field(True, description="Whether caller audio monitoring consent is granted")
+    caller_number: Optional[str] = Field(None, description="Caller phone number or SIP URI")
+    claimed_identity: Optional[str] = Field(None, description="Caller ID / claimed organization")
+    claimed_relationship: Optional[str] = Field("unknown", description="Claimed relationship category")
+
+
+class IncomingCallSignalResponse(BaseModel):
+    """Queued incoming call event delivered to the Live Monitor auto-start listener."""
+    event_id: str
+    mode: SessionMode
+    audio_authorized: bool
+    caller_number: Optional[str] = None
+    claimed_identity: Optional[str] = None
+    claimed_relationship: Optional[str] = "unknown"
+    received_at: datetime

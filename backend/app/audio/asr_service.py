@@ -58,6 +58,8 @@ class TranscriptSegment:
     language: Optional[str] = None
     speaker: Optional[str] = None
     confidence: float = 1.0  # word-level avg if available
+    is_final: bool = True
+    words: list[dict] = field(default_factory=list)
 
 
 # Backward compatibility alias
@@ -164,10 +166,10 @@ class ASRService:
                 language=language,
                 vad_filter=vad_filter,
                 vad_parameters={
-                    "min_silence_duration_ms": 500,
+                    "min_silence_duration_ms": 400,
                     "speech_pad_ms": 200,
                 },
-                word_timestamps=False,  # set True for word-level timing
+                word_timestamps=True,
                 beam_size=5,
             )
 
@@ -176,14 +178,32 @@ class ASRService:
                 text = seg.text.strip()
                 if not text:
                     continue
+                raw_conf = getattr(seg, "avg_logprob", 0.0) + 1.0
+                clamped_conf = round(max(0.0, min(1.0, float(raw_conf))), 3)
+                seg_words = []
+                for w in (getattr(seg, "words", None) or []):
+                    w_text = (getattr(w, "word", "") or "").strip()
+                    if not w_text:
+                        continue
+                    w_start = max(0.0, float(getattr(w, "start", seg.start)))
+                    w_end = max(w_start, float(getattr(w, "end", seg.end)))
+                    w_prob = getattr(w, "probability", None)
+                    seg_words.append({
+                        "word": w_text,
+                        "start": round(w_start, 3),
+                        "end": round(w_end, 3),
+                        "probability": round(max(0.0, min(1.0, float(w_prob))), 3) if w_prob is not None else None,
+                    })
+                seg_end = max(float(seg.start) + 0.05, float(seg.end))
                 segments.append(
                     TranscriptSegment(
-                        start=round(seg.start, 3),
-                        end=round(seg.end, 3),
+                        start=round(max(0.0, float(seg.start)), 3),
+                        end=round(seg_end, 3),
                         text=text,
                         language=info.language,
-                        confidence=round(getattr(seg, "avg_logprob", 0.0) + 1.0, 3),
+                        confidence=clamped_conf,
                         is_final=True,
+                        words=seg_words,
                     )
                 )
 

@@ -150,28 +150,28 @@ export function Sidebar({
         {/* Bottom spacer — user profile / logout */}
         <div className="sidebar__footer">
           {user && (
-            <div className="mb-3 p-3 bg-slate-800/50 rounded-lg border border-slate-700/50">
-              <div className="flex items-center gap-2 mb-2">
-                <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center">
-                  <User size={16} className="text-white" />
+            <div className="sidebar__user-card">
+              <div className="sidebar__user-row">
+                <div className="sidebar__user-avatar" aria-hidden="true">
+                  <User size={15} />
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-slate-200 truncate">
+                <div className="sidebar__user-meta">
+                  <p className="sidebar__user-name">
                     {user.full_name || user.email.split('@')[0]}
                   </p>
-                  <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                  <p className="sidebar__user-email">{user.email}</p>
                 </div>
               </div>
               <button
                 onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 bg-slate-700/50 hover:bg-slate-700 rounded text-sm text-slate-300 hover:text-white transition-colors"
+                className="sidebar__logout-btn"
               >
-                <LogOut size={14} />
+                <LogOut size={13} />
                 <span>Sign Out</span>
               </button>
             </div>
           )}
-          <p className="sidebar__version">v0.1.0-alpha</p>
+          <p className="sidebar__version">VISHWAS · v0.1.0</p>
         </div>
       </aside>
     </>

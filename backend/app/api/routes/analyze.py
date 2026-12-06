@@ -53,8 +53,8 @@ logger = logging.getLogger(__name__)
 
 # ── Helper: pick analysis backend based on config ─────────────────────────────
 
-def _analysis_service():
-    if settings.analysis_mode == "real":
+def _analysis_service(force_real: bool = False):
+    if force_real or settings.analysis_mode == "real":
         return real_analysis_service
     return mock_analysis_service
 
@@ -96,6 +96,7 @@ async def upload_recording(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
+    force_real: bool = Query(False, description="Force real ASR + AASIST-L analysis instead of mock"),
 ):
     """
     Upload a call recording (WAV/MP3/M4A) for analysis.
@@ -110,6 +111,8 @@ async def upload_recording(
     # Validate + save + calculate SHA-256
     stored_filename, storage_reference, original_filename, sha256_hash, file_size = await file_service.save_upload(file)
 
+    effective_mode = "real" if force_real else settings.analysis_mode
+
     # Create DB record with owner_id
     call = CallRecord(
         owner_id=current_user.id,  # Attach authenticated user as owner
@@ -117,7 +120,7 @@ async def upload_recording(
         stored_filename=stored_filename,
         storage_reference=storage_reference,
         status="queued",
-        analysis_mode=settings.analysis_mode,
+        analysis_mode=effective_mode,
     )
     db.add(call)
     db.flush()  # Get call.id before recording integrity
@@ -145,15 +148,15 @@ async def upload_recording(
 
     # Queue background analysis (pass call_id only, not the db session)
     background_tasks.add_task(
-        _analysis_service().analyze_call,
+        _analysis_service(force_real=force_real).analyze_call,
         call_id=call.id,
     )
 
     return UploadResponse(
         call_id=call.id,
         status="queued",
-        message=f"Recording accepted for analysis (mode: {settings.analysis_mode})",
-        analysis_mode=settings.analysis_mode,
+        message=f"Recording accepted for analysis (mode: {effective_mode})",
+        analysis_mode=effective_mode,
     )
 
 
@@ -166,7 +169,13 @@ async def upload_recording_legacy(
     db: Session = Depends(get_db),
 ):
     """Legacy alias for /analyze/recording (backward compat). **Authentication required.**"""
-    return await upload_recording(background_tasks, file, current_user, db)
+    return await upload_recording(
+        background_tasks=background_tasks,
+        file=file,
+        current_user=current_user,
+        db=db,
+        force_real=False,
+    )
 
 
 # ── GET /call/{id}/status ─────────────────────────────────────────────────────

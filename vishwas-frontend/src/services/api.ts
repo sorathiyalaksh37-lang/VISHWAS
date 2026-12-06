@@ -66,12 +66,20 @@ export interface CallStatusResponse {
   error?: string
 }
 
+export interface WordTimestamp {
+  word: string
+  start: number
+  end: number
+  probability?: number | null
+}
+
 export interface TranscriptSegment {
   speaker: string | null
   text: string
   start: number
   end: number
   language?: string
+  words?: WordTimestamp[] | null
 }
 
 export interface TranscriptResponse {
@@ -151,6 +159,16 @@ export interface LiveSessionStartRequest {
   caller_number?: string
   claimed_identity?: string
   claimed_relationship?: string
+}
+
+export interface IncomingCallSignal {
+  event_id: string
+  mode: 'webrtc' | 'cellular' | 'non_audio'
+  audio_authorized: boolean
+  caller_number?: string | null
+  claimed_identity?: string | null
+  claimed_relationship?: string | null
+  received_at: string
 }
 
 export interface LiveSessionStartResponse {
@@ -239,6 +257,18 @@ export interface StreamDeleteResponse {
   session_id: string
   status: string
   message: string
+}
+
+export interface TrustContact {
+  contact_id: string
+  name: string
+  relation: string | null
+  saved_numbers: string[]
+  voiceprint_enrolled: boolean
+  voiceprint_enrolled_at: string | null
+  trust_level: 'high' | 'medium' | 'low'
+  trust_flagged_at: string | null
+  trust_flagged_by_call_id: string | null
 }
 
 // ── API Client ─────────────────────────────────────────────────────────────────
@@ -475,7 +505,7 @@ class APIClient {
   /**
    * Upload an audio file for analysis.
    */
-  async uploadRecording(file: File): Promise<UploadResponse | null> {
+  async uploadRecording(file: File, options?: { forceReal?: boolean }): Promise<UploadResponse | null> {
     try {
       const formData = new FormData()
       formData.append('file', file)
@@ -486,7 +516,8 @@ class APIClient {
         headers['Authorization'] = `Bearer ${token}`
       }
 
-      const response = await fetch(`${this.baseURL}/analyze/recording`, {
+      const query = options?.forceReal ? '?force_real=true' : ''
+      const response = await fetch(`${this.baseURL}/analyze/recording${query}`, {
         method: 'POST',
         headers,
         body: formData,
@@ -733,6 +764,60 @@ class APIClient {
     } catch (error) {
       console.error('Cancel live session error:', error)
       return false
+    }
+  }
+
+  /**
+   * Queue an incoming call signal (used by VoIP/telephony hooks or simulator).
+   */
+  async triggerIncomingCall(req: LiveSessionStartRequest): Promise<IncomingCallSignal | null> {
+    try {
+      const response = await fetch(`${this.baseURL}/live/incoming-call`, {
+        method: 'POST',
+        headers: {
+          ...this.getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(req),
+      })
+      if (!response.ok) return null
+      return await response.json()
+    } catch (error) {
+      console.error('Trigger incoming call error:', error)
+      return null
+    }
+  }
+
+  /**
+   * Poll for any pending incoming call signal to auto-start live detection.
+   */
+  async pollIncomingCall(): Promise<IncomingCallSignal | null> {
+    try {
+      const response = await fetch(`${this.baseURL}/live/incoming-call/pending`, {
+        method: 'GET',
+        headers: this.getAuthHeaders(),
+      })
+      if (!response.ok) return null
+      return await response.json()
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * List enrolled Trust Graph contacts for the current user.
+   */
+  async listContacts(): Promise<TrustContact[] | null> {
+    try {
+      const response = await fetch(`${this.baseURL}/contacts`, {
+        method: 'GET',
+        headers: this.getAuthHeaders(),
+      })
+      if (!response.ok) return null
+      return await response.json()
+    } catch (error) {
+      console.error('List contacts error:', error)
+      return null
     }
   }
 }

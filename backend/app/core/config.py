@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 50
     
     # Allowed file extensions
-    allowed_extensions: str = "wav,mp3,m4a"
+    allowed_extensions: str = "wav,mp3,m4a,webm,ogg"
     
     # CORS
     cors_origins: str = "http://localhost:8501,http://localhost:3000,http://localhost:5173"

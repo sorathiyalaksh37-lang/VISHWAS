@@ -4,10 +4,13 @@ Includes REST session controls, non-audio message submission, and streaming WebS
 """
 from __future__ import annotations
 
+from collections import defaultdict, deque
+from datetime import datetime, timezone
 import json
 import logging
 import struct
-from typing import Optional
+from typing import Deque, Dict, Optional
+import uuid
 
 from fastapi import (
     APIRouter,
@@ -27,6 +30,8 @@ from app.auth.dependencies import (
 from app.database.session import get_db
 from app.models.user import User
 from app.schemas.live_session import (
+    IncomingCallSignalRequest,
+    IncomingCallSignalResponse,
     LiveSessionStartRequest,
     LiveSessionStartResponse,
     LiveSessionStateResponse,
@@ -39,6 +44,40 @@ from app.services.live_session_manager import (
 
 router = APIRouter(prefix="/live", tags=["Live Analysis"])
 logger = logging.getLogger(__name__)
+
+# In-memory per-user queue for incoming call signals (from VoIP/Twilio/Android companion)
+_incoming_call_queues: Dict[str, Deque[IncomingCallSignalResponse]] = defaultdict(lambda: deque(maxlen=10))
+
+
+@router.post("/incoming-call", response_model=IncomingCallSignalResponse, status_code=status.HTTP_201_CREATED)
+async def signal_incoming_call(
+    request: IncomingCallSignalRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Register an incoming call event so an armed Live Monitor auto-starts detection."""
+    event = IncomingCallSignalResponse(
+        event_id=str(uuid.uuid4()),
+        mode=request.mode,
+        audio_authorized=request.audio_authorized,
+        caller_number=request.caller_number,
+        claimed_identity=request.claimed_identity,
+        claimed_relationship=request.claimed_relationship or "unknown",
+        received_at=datetime.now(timezone.utc),
+    )
+    _incoming_call_queues[current_user.id].append(event)
+    logger.info(f"Incoming call signal queued for user {current_user.id}: {event.event_id}")
+    return event
+
+
+@router.get("/incoming-call/pending", response_model=Optional[IncomingCallSignalResponse])
+async def consume_pending_incoming_call(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Pop and return the next pending incoming call signal for the current user, if any."""
+    queue = _incoming_call_queues.get(current_user.id)
+    if not queue:
+        return None
+    return queue.popleft()
 
 
 # ── REST Session Endpoints ───────────────────────────────────────────────────

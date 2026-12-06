@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import {
   MicVocalIcon,
   MicIcon,
@@ -7,173 +7,290 @@ import {
   CheckCircle2Icon,
   RefreshCwIcon,
   ActivityIcon,
+  DownloadIcon,
+  FileAudioIcon,
+  VideoIcon,
+  BarChart3Icon,
+  PlayIcon,
+  ShieldAlertIcon,
+  Volume2Icon,
+  FileTextIcon,
+  ArrowRightIcon,
 } from 'lucide-react'
-import { apiClient } from '../services/api'
+import { apiClient, type AnalysisReportResponse } from '../services/api'
 
 type Status = 'idle' | 'requesting-mic' | 'listening' | 'analyzing' | 'error'
 
-const CHUNK_SIZE_BYTES = 48000 // Backend expects 48000 bytes (~1.5s at 16kHz mono int16)
+interface VoiceDetectionPageProps {
+  onViewReport?: (callId: string) => void
+}
+
+interface ChunkMetric {
+  index: number
+  startSec: number
+  endSec: number
+  spoofProb: number | null
+  label: string
+  confidence: string
+  hasSpeech: boolean
+}
+
+interface LiveWordEntry {
+  word: string
+  startSec: number
+  endSec: number
+  speaker: string
+}
+
+interface AnalyzedWord {
+  id: string
+  word: string
+  startSec: number
+  endSec: number
+  spoofProb: number | null
+  isRiskWord: boolean
+  speaker: string
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean
+  length: number
+  [index: number]: SpeechRecognitionAlternativeLike
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number
+  results: {
+    length: number
+    [index: number]: SpeechRecognitionResultLike
+  }
+}
+
+interface SpeechRecognitionLike {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: ((event: { error: string }) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+const CHUNK_SIZE_BYTES = 48000 // Backend expects 48000 bytes (1.5s at 16kHz mono int16)
 const SAMPLE_RATE = 16000
 const CHANNELS = 1
 
-export function VoiceDetectionPage() {
+const RISK_KEYWORDS = new Set([
+  'otp', 'pin', 'password', 'cvv', 'bank', 'account', 'transfer', 'wire', 'upi',
+  'urgent', 'immediately', 'arrest', 'police', 'cyber', 'customs', 'warrant',
+  'anydesk', 'quicksupport', 'teamviewer', 'remote', 'kyc', 'blocked', 'suspended',
+  'verify', 'secret', 'escrow', 'rbi', 'tax', 'irs', 'fraud', 'money', 'pay', 'card',
+])
+
+function encodeWav(chunks: Int16Array[], sampleRate: number): Blob {
+  const totalSamples = chunks.reduce((acc, c) => acc + c.length, 0)
+  const buffer = new ArrayBuffer(44 + totalSamples * 2)
+  const view = new DataView(buffer)
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i))
+    }
+  }
+
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + totalSamples * 2, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true) // PCM header size
+  view.setUint16(20, 1, true)  // PCM format
+  view.setUint16(22, 1, true)  // Mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true) // Byte rate
+  view.setUint16(32, 2, true)  // Block align
+  view.setUint16(34, 16, true) // Bits per sample
+  writeStr(36, 'data')
+  view.setUint32(40, totalSamples * 2, true)
+
+  let offset = 44
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      view.setInt16(offset, chunk[i], true)
+      offset += 2
+    }
+  }
+
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
+function downsampleTo16k(input: Float32Array, sourceRate: number): Float32Array {
+  if (sourceRate === SAMPLE_RATE) return input
+  const ratio = sourceRate / SAMPLE_RATE
+  const targetLen = Math.max(1, Math.floor(input.length / ratio))
+  const output = new Float32Array(targetLen)
+  for (let i = 0; i < targetLen; i++) {
+    const start = Math.floor(i * ratio)
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio))
+    let sum = 0
+    let count = 0
+    for (let j = start; j < end; j++) {
+      sum += input[j]
+      count++
+    }
+    output[i] = count > 0 ? sum / count : input[start] ?? 0
+  }
+  return output
+}
+
+function float32ToInt16(float32Array: Float32Array): Int16Array {
+  const int16Array = new Int16Array(float32Array.length)
+  for (let i = 0; i < float32Array.length; i++) {
+    const s = Math.max(-1, Math.min(1, float32Array[i]))
+    int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+  }
+  return int16Array
+}
+
+function formatSec(sec: number): string {
+  const m = Math.floor(sec / 60)
+  const s = (sec % 60).toFixed(1).padStart(4, '0')
+  return `${m.toString().padStart(2, '0')}:${s}`
+}
+
+export function VoiceDetectionPage({ onViewReport }: VoiceDetectionPageProps) {
   const [recording, setRecording] = useState(false)
-  const [sessionId, setSessionId] = useState<string | null>(null)
   const [status, setStatus] = useState<Status>('idle')
   const [spoofProb, setSpoofProb] = useState<number | null>(null)
   const [confidence, setConfidence] = useState<string>('')
   const [chunksProcessed, setChunksProcessed] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
-  const [waveformData, setWaveformData] = useState<Float32Array>(new Float32Array(SAMPLE_RATE))
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [silenceDuration, setSilenceDuration] = useState(0)
-  
-  // Video recording state
-  const [isRecordingVideo, setIsRecordingVideo] = useState(false)
+
+  // Session recordings & post-call forensic analysis
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null)
-  const [isProcessingVideo, setIsProcessingVideo] = useState(false)
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null)
+  const [isProcessingMedia, setIsProcessingMedia] = useState(false)
   const [analysisCallId, setAnalysisCallId] = useState<string | null>(null)
+  const [analysisStatus, setAnalysisStatus] = useState<string | null>(null)
+  const [fullReport, setFullReport] = useState<AnalysisReportResponse | null>(null)
+  const [chunkTimeline, setChunkTimeline] = useState<ChunkMetric[]>([])
+  const [liveWords, setLiveWords] = useState<LiveWordEntry[]>([])
+  const [interimSpeech, setInterimSpeech] = useState('')
+
+  // Mutable refs so audio callbacks & timers never read stale closures
+  const sessionIdRef = useRef<string | null>(null)
+  const recordingRef = useRef(false)
+  const isSpeakingRef = useRef(false)
+  const spoofProbRef = useRef<number | null>(null)
+  const waveformDataRef = useRef<Float32Array>(new Float32Array(1024))
+  const recordedPcmChunksRef = useRef<Int16Array[]>([])
+  const chunkCounterRef = useRef(0)
+  const hadSpeechInChunkRef = useRef(false)
 
   const audioContextRef = useRef<AudioContext | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
-  const bufferRef = useRef<Uint8Array>(new Uint8Array(CHUNK_SIZE_BYTES * 2)) // Double size for buffering
+  const bufferRef = useRef<Uint8Array>(new Uint8Array(CHUNK_SIZE_BYTES * 2))
   const bufferPositionRef = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const videoPlayerRef = useRef<HTMLVideoElement | null>(null)
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null)
+
   const animationFrameRef = useRef<number | null>(null)
-  const keepAliveIntervalRef = useRef<number | null>(null)
+  const videoDrawIntervalRef = useRef<number | null>(null)
   const silenceCheckIntervalRef = useRef<number | null>(null)
   const lastSpeechTimeRef = useRef<number>(Date.now())
-  
-  // Video recording refs
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const recordedChunksRef = useRef<Blob[]>([])
-  const videoCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const videoStreamRef = useRef<MediaStream | null>(null)
   const recordingStartTimeRef = useRef<number>(0)
 
-  // Convert Float32 PCM to Int16
-  function float32ToInt16(float32Array: Float32Array): Int16Array {
-    const int16Array = new Int16Array(float32Array.length)
-    for (let i = 0; i < float32Array.length; i++) {
-      const s = Math.max(-1, Math.min(1, float32Array[i]))
-      int16Array[i] = s < 0 ? s * 0x8000 : s * 0x7fff
-    }
-    return int16Array
-  }
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordedChunksRef = useRef<Blob[]>([])
+  const speechRecRef = useRef<SpeechRecognitionLike | null>(null)
 
-  // Draw waveform on canvas
-  function drawWaveform() {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    const width = canvas.width
-    const height = canvas.height
-    const data = waveformData
-
-    // Clear canvas
-    ctx.fillStyle = 'rgb(15, 23, 42)' // slate-900 background
-    ctx.fillRect(0, 0, width, height)
-
-    // Draw waveform
-    ctx.strokeStyle = recording ? 'rgb(59, 130, 246)' : 'rgb(71, 85, 105)' // blue-500 or slate-600
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-
-    const sliceWidth = width / data.length
-    let x = 0
-
-    for (let i = 0; i < data.length; i++) {
-      const v = data[i]
-      const y = (v * height / 2) + (height / 2)
-
-      if (i === 0) {
-        ctx.moveTo(x, y)
-      } else {
-        ctx.lineTo(x, y)
-      }
-
-      x += sliceWidth
-    }
-
-    ctx.stroke()
-  }
-
-  // Animation loop for waveform
+  // Keep live canvas waveform smooth
   useEffect(() => {
-    let lastFrameTime = 0
-    const targetFPS = 30
-    const frameDuration = 1000 / targetFPS
-    
-    function animate(timestamp: number) {
-      if (timestamp - lastFrameTime >= frameDuration) {
-        drawWaveform()
-        lastFrameTime = timestamp
+    let active = true
+    function drawWaveform() {
+      if (!active) return
+      const canvas = canvasRef.current
+      if (canvas) {
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          const width = canvas.width
+          const height = canvas.height
+          const data = waveformDataRef.current
+
+          ctx.fillStyle = '#0B1220'
+          ctx.fillRect(0, 0, width, height)
+
+          // Center baseline
+          ctx.strokeStyle = 'rgba(255,255,255,0.06)'
+          ctx.lineWidth = 1
+          ctx.beginPath()
+          ctx.moveTo(0, height / 2)
+          ctx.lineTo(width, height / 2)
+          ctx.stroke()
+
+          ctx.strokeStyle = recordingRef.current
+            ? isSpeakingRef.current
+              ? '#10B981'
+              : '#3B82F6'
+            : '#475569'
+          ctx.lineWidth = 2
+          ctx.beginPath()
+
+          const sliceWidth = width / Math.max(1, data.length)
+          let x = 0
+          for (let i = 0; i < data.length; i++) {
+            const v = data[i]
+            const y = v * (height * 0.42) + height / 2
+            if (i === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+            x += sliceWidth
+          }
+          ctx.stroke()
+        }
       }
-      animationFrameRef.current = requestAnimationFrame(animate)
+      animationFrameRef.current = requestAnimationFrame(drawWaveform)
     }
 
-    animationFrameRef.current = requestAnimationFrame(animate)
-
+    animationFrameRef.current = requestAnimationFrame(drawWaveform)
     return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current)
-      }
+      active = false
+      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
     }
-  }, [waveformData, recording])
+  }, [])
 
-  // Keep AudioContext alive when tab is in background
+  // Keep AudioContext awake & update silence indicator
   useEffect(() => {
     function handleVisibilityChange() {
-      if (document.hidden && audioContextRef.current && recording) {
-        console.log('[VoiceDetection] Tab hidden - ensuring AudioContext stays active')
-        
-        // Resume AudioContext if it got suspended
-        if (audioContextRef.current.state === 'suspended') {
-          console.log('[VoiceDetection] Resuming suspended AudioContext')
-          audioContextRef.current.resume().catch(err => {
-            console.error('[VoiceDetection] Failed to resume AudioContext:', err)
-          })
-        }
-      } else if (!document.hidden && recording) {
-        console.log('[VoiceDetection] Tab visible - AudioContext running')
+      if (audioContextRef.current && recordingRef.current && audioContextRef.current.state === 'suspended') {
+        audioContextRef.current.resume().catch(() => {})
       }
     }
-
-    // Listen for visibility changes
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
-    // Keep-alive interval to prevent AudioContext suspension
     if (recording) {
-      keepAliveIntervalRef.current = window.setInterval(() => {
-        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-          console.log('[VoiceDetection] Keep-alive: resuming AudioContext')
-          audioContextRef.current.resume().catch(err => {
-            console.error('[VoiceDetection] Keep-alive resume failed:', err)
-          })
-        }
-      }, 1000) // Check every second
-      
-      // Silence detection interval
       silenceCheckIntervalRef.current = window.setInterval(() => {
+        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+          audioContextRef.current.resume().catch(() => {})
+        }
         const silentFor = Date.now() - lastSpeechTimeRef.current
         setSilenceDuration(Math.floor(silentFor / 1000))
-        
-        if (silentFor > 2000) { // 2 seconds of silence
+        if (silentFor > 1800) {
+          isSpeakingRef.current = false
           setIsSpeaking(false)
         }
-      }, 500) // Check twice per second
+      }, 400)
     }
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-      if (keepAliveIntervalRef.current) {
-        clearInterval(keepAliveIntervalRef.current)
-        keepAliveIntervalRef.current = null
-      }
       if (silenceCheckIntervalRef.current) {
         clearInterval(silenceCheckIntervalRef.current)
         silenceCheckIntervalRef.current = null
@@ -181,164 +298,431 @@ export function VoiceDetectionPage() {
     }
   }, [recording])
 
-  // Audio processing callback
-  async function processAudio(audioData: Float32Array) {
-    // Calculate audio energy for Voice Activity Detection (VAD)
+  // Poll call status & fetch full report once upload completes
+  const pollForReport = useCallback(async (callId: string) => {
+    setAnalysisStatus('queued')
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 1000))
+      const st = await apiClient.getCallStatus(callId)
+      if (!st) continue
+      setAnalysisStatus(st.status)
+      if (st.status === 'completed') {
+        const rep = await apiClient.getReport(callId)
+        if (rep) {
+          setFullReport(rep)
+        }
+        return
+      }
+      if (st.status === 'failed') {
+        setErrorMsg(st.error || 'Backend analysis failed')
+        return
+      }
+    }
+  }, [])
+
+  // Upload WAV audio for complete real forensic analysis (never mock)
+  const analyzeWavAudio = useCallback(async (wavBlob: Blob) => {
+    try {
+      setIsProcessingMedia(true)
+      const audioFile = new File([wavBlob], `vishwas-voice-${Date.now()}.wav`, { type: 'audio/wav' })
+      const result = await apiClient.uploadRecording(audioFile, { forceReal: true })
+      if (result) {
+        setAnalysisCallId(result.call_id)
+        setStatus('analyzing')
+        await pollForReport(result.call_id)
+      } else {
+        setErrorMsg('Failed to upload recording for forensic analysis.')
+      }
+    } catch (error) {
+      console.error('[Analysis] Error analyzing WAV:', error)
+      setErrorMsg('Analysis failed - check backend connection.')
+    } finally {
+      setIsProcessingMedia(false)
+    }
+  }, [pollForReport])
+
+  // Start optional browser SpeechRecognition for live word-by-word capture
+  function startSpeechRecognition() {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike
+    }
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!SpeechRec) return
+
+    try {
+      const rec = new SpeechRec()
+      rec.continuous = true
+      rec.interimResults = true
+      rec.lang = 'en-IN'
+
+      rec.onresult = (event) => {
+        let interim = ''
+        const nowSec = Math.max(0, (Date.now() - recordingStartTimeRef.current) / 1000)
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i]
+          const text = (res[0]?.transcript || '').trim()
+          if (!text) continue
+
+          if (res.isFinal) {
+            const words = text.split(/\s+/).filter(Boolean)
+            const span = Math.max(0.35, words.length * 0.35)
+            const startBase = Math.max(0, nowSec - span)
+            const step = span / Math.max(1, words.length)
+
+            const entries: LiveWordEntry[] = words.map((w, idx) => ({
+              word: w,
+              startSec: Number((startBase + idx * step).toFixed(2)),
+              endSec: Number((startBase + (idx + 1) * step).toFixed(2)),
+              speaker: 'Caller / Mic',
+            }))
+            setLiveWords((prev) => [...prev, ...entries])
+            setInterimSpeech('')
+          } else {
+            interim += `${text} `
+          }
+        }
+        if (interim) setInterimSpeech(interim.trim())
+      }
+
+      rec.onerror = () => {
+        // Non-fatal; backend Whisper ASR still runs on stop
+      }
+      rec.onend = () => {
+        if (recordingRef.current && speechRecRef.current) {
+          try {
+            speechRecRef.current.start()
+          } catch {
+            // Ignore restart errors
+          }
+        }
+      }
+
+      rec.start()
+      speechRecRef.current = rec
+    } catch {
+      // Ignore if SpeechRecognition unsupported
+    }
+  }
+
+  function stopSpeechRecognition() {
+    if (speechRecRef.current) {
+      const rec = speechRecRef.current
+      speechRecRef.current = null
+      rec.onend = null
+      try {
+        rec.stop()
+      } catch {
+        // Ignore
+      }
+    }
+    setInterimSpeech('')
+  }
+
+  // Send 1.5s chunk to backend streaming AASIST-L endpoint
+  async function sendStreamChunk(chunk: Uint8Array, hadSpeech: boolean) {
+    const activeSid = sessionIdRef.current
+    if (!activeSid) return
+
+    const idx = chunkCounterRef.current++
+    const startSec = idx * 1.5
+    const endSec = (idx + 1) * 1.5
+
+    try {
+      const blob = new Blob([new Uint8Array(chunk)], { type: 'application/octet-stream' })
+      const response = await apiClient.sendVoiceChunk(activeSid, blob)
+      if (!response) return
+
+      if (response.spoof_prob !== null && response.spoof_prob !== undefined) {
+        spoofProbRef.current = response.spoof_prob
+        setSpoofProb(response.spoof_prob)
+      }
+      setConfidence(response.confidence)
+      setChunksProcessed(response.chunks_processed)
+
+      setChunkTimeline((prev) => [
+        ...prev,
+        {
+          index: idx + 1,
+          startSec,
+          endSec,
+          spoofProb: response.spoof_prob,
+          label: response.label,
+          confidence: response.confidence,
+          hasSpeech: hadSpeech,
+        },
+      ])
+
+      if (response.label !== 'insufficient_data' && recordingRef.current) {
+        setStatus('analyzing')
+      }
+    } catch (error) {
+      console.error('Error sending chunk:', error)
+      if (error instanceof Error && error.message.includes('404') && recordingRef.current) {
+        setStatus('error')
+        setErrorMsg('Streaming session expired - please restart listening.')
+        await stopRecording()
+      }
+    }
+  }
+
+  // Audio processing callback (uses refs to avoid stale closures)
+  function processAudio(rawInput: Float32Array, sourceRate: number) {
+    if (!recordingRef.current) return
+
+    const audioData = downsampleTo16k(rawInput, sourceRate)
+
+    // Voice Activity Detection (VAD)
     let energy = 0
     for (let i = 0; i < audioData.length; i++) {
       energy += audioData[i] * audioData[i]
     }
-    const rmsEnergy = Math.sqrt(energy / audioData.length)
-    
-    // Voice Activity Detection threshold
-    const VOICE_THRESHOLD = 0.01 // Adjust based on microphone sensitivity
-    const hasVoice = rmsEnergy > VOICE_THRESHOLD
-    
+    const rmsEnergy = Math.sqrt(energy / Math.max(1, audioData.length))
+    const hasVoice = rmsEnergy > 0.005
+
     if (hasVoice) {
+      hadSpeechInChunkRef.current = true
+      isSpeakingRef.current = true
       setIsSpeaking(true)
       lastSpeechTimeRef.current = Date.now()
       setSilenceDuration(0)
     }
 
-    // Update waveform data for visualization
-    setWaveformData(new Float32Array(audioData))
+    // Update live waveform ref
+    waveformDataRef.current = audioData
 
-    // Convert to Int16 and buffer
+    // Convert to Int16 PCM and retain for clean WAV export
     const int16Data = float32ToInt16(audioData)
-    const bytes = new Uint8Array(int16Data.buffer)
+    recordedPcmChunksRef.current.push(int16Data)
 
-    // Add to buffer
+    const bytes = new Uint8Array(int16Data.buffer)
     const buffer = bufferRef.current
     let position = bufferPositionRef.current
 
     for (let i = 0; i < bytes.length; i++) {
       buffer[position++] = bytes[i]
-
-      // When buffer reaches chunk size, send it
       if (position >= CHUNK_SIZE_BYTES) {
         const chunk = buffer.slice(0, CHUNK_SIZE_BYTES)
+        const speechFlag = hadSpeechInChunkRef.current
+        hadSpeechInChunkRef.current = false
         bufferPositionRef.current = 0
         position = 0
-
-        // Send chunk to backend (continues even when tab is in background)
-        if (sessionId) {
-          try {
-            const blob = new Blob([chunk], { type: 'application/octet-stream' })
-            const response = await apiClient.sendVoiceChunk(sessionId, blob)
-
-            if (response) {
-              setSpoofProb(response.spoof_prob)
-              setConfidence(response.confidence)
-              setChunksProcessed(response.chunks_processed)
-
-              if (response.label !== 'insufficient_data') {
-                setStatus('analyzing')
-              }
-            } else {
-              console.error('[VoiceDetection] No response from backend')
-            }
-          } catch (error) {
-            console.error('Error sending chunk:', error)
-            
-            // Check if session expired (404 response)
-            if (error instanceof Error && error.message.includes('404')) {
-              setStatus('error')
-              setErrorMsg('Session expired - please restart')
-              await stopRecording()
-            }
-          }
-        }
+        void sendStreamChunk(chunk, speechFlag)
       }
     }
-
     bufferPositionRef.current = position
+  }
+
+  // Record 1280x720 canvas + audio into WebM video (uses setInterval so tab switches never freeze video)
+  function startVideoRecording(audioStream: MediaStream) {
+    try {
+      const videoCanvas = document.createElement('canvas')
+      videoCanvas.width = 1280
+      videoCanvas.height = 720
+      const ctx = videoCanvas.getContext('2d', { alpha: false })
+      if (!ctx) return
+
+      const paintFrame = () => {
+        // Classic slate background
+        ctx.fillStyle = '#090D16'
+        ctx.fillRect(0, 0, videoCanvas.width, videoCanvas.height)
+
+        // Subtle border frame
+        ctx.strokeStyle = '#223047'
+        ctx.lineWidth = 4
+        ctx.strokeRect(24, 24, videoCanvas.width - 48, videoCanvas.height - 48)
+
+        // Header
+        ctx.fillStyle = '#F8FAFC'
+        ctx.font = 'bold 38px Inter, Arial, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.fillText('VISHWAS — Live Voice & Spoof Analysis', videoCanvas.width / 2, 90)
+
+        // Timer + Spoof metric
+        const elapsed = Math.floor((Date.now() - recordingStartTimeRef.current) / 1000)
+        const mm = Math.floor(elapsed / 60).toString().padStart(2, '0')
+        const ss = (elapsed % 60).toString().padStart(2, '0')
+        const spoofTxt =
+          spoofProbRef.current !== null
+            ? `Spoof Prob: ${(spoofProbRef.current * 100).toFixed(1)}%`
+            : 'Spoof Prob: Measuring...'
+
+        ctx.fillStyle = '#94A3B8'
+        ctx.font = '26px monospace'
+        ctx.fillText(`${mm}:${ss}   •   ${spoofTxt}`, videoCanvas.width / 2, 140)
+
+        // Baseline
+        const centerY = videoCanvas.height / 2 + 10
+        ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.moveTo(80, centerY)
+        ctx.lineTo(videoCanvas.width - 80, centerY)
+        ctx.stroke()
+
+        // Live waveform from ref
+        const data = waveformDataRef.current
+        ctx.strokeStyle = isSpeakingRef.current ? '#10B981' : '#3B82F6'
+        ctx.lineWidth = 3.5
+        ctx.beginPath()
+        const drawW = videoCanvas.width - 160
+        const sliceWidth = drawW / Math.max(1, data.length)
+        let x = 80
+        for (let i = 0; i < data.length; i++) {
+          const y = centerY + data[i] * 210
+          if (i === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+          x += sliceWidth
+        }
+        ctx.stroke()
+
+        // Status dot & label
+        ctx.fillStyle = isSpeakingRef.current ? '#10B981' : '#64748B'
+        ctx.beginPath()
+        ctx.arc(videoCanvas.width / 2 - 120, videoCanvas.height - 92, 10, 0, Math.PI * 2)
+        ctx.fill()
+
+        ctx.fillStyle = isSpeakingRef.current ? '#34D399' : '#94A3B8'
+        ctx.font = 'bold 26px Inter, Arial, sans-serif'
+        ctx.fillText(
+          isSpeakingRef.current ? 'Voice Active — Analyzing' : 'Listening for Speech...',
+          videoCanvas.width / 2 + 10,
+          videoCanvas.height - 83
+        )
+      }
+
+      paintFrame()
+      videoDrawIntervalRef.current = window.setInterval(paintFrame, 33)
+
+      const videoStream = videoCanvas.captureStream(30)
+      const combinedStream = new MediaStream([
+        ...videoStream.getVideoTracks(),
+        ...audioStream.getAudioTracks(),
+      ])
+
+      const mimeCandidate = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+        ? 'video/webm;codecs=vp8,opus'
+        : 'video/webm'
+
+      const mediaRecorder = new MediaRecorder(combinedStream, {
+        mimeType: mimeCandidate,
+        videoBitsPerSecond: 2000000,
+        audioBitsPerSecond: 128000,
+      })
+
+      mediaRecorderRef.current = mediaRecorder
+      recordedChunksRef.current = []
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordedChunksRef.current.push(event.data)
+      }
+
+      mediaRecorder.onstop = async () => {
+        if (videoDrawIntervalRef.current) {
+          clearInterval(videoDrawIntervalRef.current)
+          videoDrawIntervalRef.current = null
+        }
+
+        const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' })
+        if (videoBlob.size > 0) {
+          setRecordedVideoUrl(URL.createObjectURL(videoBlob))
+        }
+
+        const wavBlob = encodeWav(recordedPcmChunksRef.current, SAMPLE_RATE)
+        if (wavBlob.size > 44) {
+          setRecordedAudioUrl(URL.createObjectURL(wavBlob))
+          await analyzeWavAudio(wavBlob)
+        }
+      }
+
+      mediaRecorder.start(1000)
+    } catch (error) {
+      console.error('[Video] Failed to start video recording:', error)
+    }
   }
 
   // Start recording
   async function startRecording() {
     try {
-      console.log('[VoiceDetection] 🎤 Starting recording...')
       setStatus('requesting-mic')
       setErrorMsg('')
       setSpoofProb(null)
+      spoofProbRef.current = null
       setConfidence('')
       setChunksProcessed(0)
-      bufferPositionRef.current = 0
-      setRecordedVideoUrl(null)
+      setChunkTimeline([])
+      setLiveWords([])
+      setInterimSpeech('')
+      setFullReport(null)
       setAnalysisCallId(null)
+      setAnalysisStatus(null)
+      bufferPositionRef.current = 0
+      chunkCounterRef.current = 0
+      hadSpeechInChunkRef.current = false
+      recordedPcmChunksRef.current = []
 
-      // Start streaming session on backend
+      if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl)
+      if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl)
+      setRecordedVideoUrl(null)
+      setRecordedAudioUrl(null)
+
       const session = await apiClient.startVoiceStream()
-      
       if (!session) {
         setStatus('error')
-        setErrorMsg('Failed to start session - backend unavailable')
+        setErrorMsg('Failed to start session - backend unavailable.')
         return
       }
 
-      setSessionId(session.session_id)
-      console.log('[VoiceDetection] ✓ Session created:', session.session_id)
+      sessionIdRef.current = session.session_id
 
-      // Request microphone access with fallback
       let stream: MediaStream
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            sampleRate: { ideal: SAMPLE_RATE },
             channelCount: { ideal: CHANNELS },
             echoCancellation: true,
             noiseSuppression: false,
-            autoGainControl: false,
+            autoGainControl: true,
           },
         })
-        console.log('[VoiceDetection] ✓ Microphone access granted (ideal constraints)')
-      } catch (err) {
-        console.warn('[VoiceDetection] Ideal constraints failed, trying basic audio...')
+      } catch {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        console.log('[VoiceDetection] ✓ Microphone access granted (basic constraints)')
       }
 
       mediaStreamRef.current = stream
+      recordingStartTimeRef.current = Date.now()
+      lastSpeechTimeRef.current = Date.now()
+      recordingRef.current = true
+      setRecording(true)
+      setStatus('listening')
 
-      // Start video recording with waveform
-      await startVideoRecording(stream)
-
-      // Create audio context at target sample rate
-      const audioContext = new AudioContext({ sampleRate: SAMPLE_RATE })
+      // Use native AudioContext rate and downsample to 16kHz reliably
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      const audioContext = new AudioCtx()
       audioContextRef.current = audioContext
-      
-      // CRITICAL: Resume AudioContext if suspended (browser security)
       if (audioContext.state === 'suspended') {
         await audioContext.resume()
       }
-      
-      console.log('[VoiceDetection] ✓ AudioContext created, state:', audioContext.state, 'rate:', audioContext.sampleRate + 'Hz')
 
-      // Create audio pipeline
       const source = audioContext.createMediaStreamSource(stream)
-      const processor = audioContext.createScriptProcessor(4096, CHANNELS, CHANNELS)
+      const processor = audioContext.createScriptProcessor(4096, 1, 1)
       processorRef.current = processor
 
       processor.onaudioprocess = (e: AudioProcessingEvent) => {
         const inputData = e.inputBuffer.getChannelData(0)
-        processAudio(inputData)
+        processAudio(inputData, audioContext.sampleRate)
       }
 
-      // Connect nodes: MediaStream → Processor → Destination
       source.connect(processor)
       processor.connect(audioContext.destination)
 
-      console.log('[VoiceDetection] ✓ Audio pipeline connected')
-      
-      setRecording(true)
-      setStatus('listening')
-      
-      console.log('[VoiceDetection] 🎵 Recording active - continues in background!')
-      
+      startVideoRecording(stream)
+      startSpeechRecognition()
     } catch (error) {
-      console.error('[VoiceDetection] ❌ Error starting recording:', error)
+      recordingRef.current = false
+      setRecording(false)
       setStatus('error')
-      
       if (error instanceof Error && error.name === 'NotAllowedError') {
         setErrorMsg('Microphone permission denied. Please allow microphone access and try again.')
       } else if (error instanceof Error && error.name === 'NotFoundError') {
@@ -349,332 +733,182 @@ export function VoiceDetectionPage() {
     }
   }
 
-  // Start video recording with waveform visualization
-  async function startVideoRecording(audioStream: MediaStream) {
-    try {
-      console.log('[Video] Starting video recording with waveform...')
-      
-      // Create canvas for waveform visualization (lazy creation)
-      const videoCanvas = document.createElement('canvas')
-      videoCanvas.width = 1280
-      videoCanvas.height = 720
-      videoCanvasRef.current = videoCanvas
-      
-      const ctx = videoCanvas.getContext('2d', { 
-        alpha: false,  // Disable alpha for better performance
-        desynchronized: true  // Allow async rendering
-      })
-      if (!ctx) throw new Error('Failed to get canvas context')
-      
-      recordingStartTimeRef.current = Date.now()
-      
-      let animationId: number
-      let lastFrameTime = 0
-      const targetFPS = 30
-      const frameDuration = 1000 / targetFPS
-      
-      // Optimized draw function with frame rate limiting
-      const drawVideoFrame = (timestamp: number) => {
-        if (timestamp - lastFrameTime < frameDuration) {
-          animationId = requestAnimationFrame(drawVideoFrame)
-          return
-        }
-        lastFrameTime = timestamp
-        
-        // Background (cached)
-        ctx.fillStyle = '#0f172a'
-        ctx.fillRect(0, 0, videoCanvas.width, videoCanvas.height)
-        
-        // Title
-        ctx.fillStyle = '#e2e8f0'
-        ctx.font = 'bold 48px Arial'
-        ctx.textAlign = 'center'
-        ctx.fillText('VISHWAS Voice Analysis', videoCanvas.width / 2, 80)
-        
-        // Timestamp
-        const elapsed = Math.floor((Date.now() - recordingStartTimeRef.current) / 1000)
-        const minutes = Math.floor(elapsed / 60)
-        const seconds = elapsed % 60
-        ctx.fillStyle = '#94a3b8'
-        ctx.font = '32px Arial'
-        ctx.fillText(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`, videoCanvas.width / 2, 140)
-        
-        // Waveform
-        const data = waveformData
-        ctx.strokeStyle = isSpeaking ? '#10b981' : '#3b82f6'
-        ctx.lineWidth = 3
-        ctx.beginPath()
-        
-        const centerY = videoCanvas.height / 2
-        const waveHeight = 200
-        const sliceWidth = videoCanvas.width / data.length
-        let x = 0
-        
-        for (let i = 0; i < data.length; i++) {
-          const v = data[i]
-          const y = centerY + (v * waveHeight)
-          
-          if (i === 0) {
-            ctx.moveTo(x, y)
-          } else {
-            ctx.lineTo(x, y)
-          }
-          
-          x += sliceWidth
-        }
-        
-        ctx.stroke()
-        
-        // Voice status indicator
-        ctx.fillStyle = isSpeaking ? '#10b981' : '#64748b'
-        ctx.beginPath()
-        ctx.arc(videoCanvas.width / 2, videoCanvas.height - 100, 20, 0, Math.PI * 2)
-        ctx.fill()
-        
-        ctx.fillStyle = isSpeaking ? '#10b981' : '#94a3b8'
-        ctx.font = '28px Arial'
-        ctx.fillText(
-          isSpeaking ? '🎤 Voice Detected' : '🔇 No Speech',
-          videoCanvas.width / 2,
-          videoCanvas.height - 50
-        )
-        
-        if (isRecordingVideo) {
-          animationId = requestAnimationFrame(drawVideoFrame)
-        }
-      }
-      
-      // Start animation with timestamp
-      animationId = requestAnimationFrame(drawVideoFrame)
-      
-      // Capture canvas stream
-      const videoStream = videoCanvas.captureStream(30) // 30 FPS
-      videoStreamRef.current = videoStream
-      
-      // Combine video stream with audio stream
-      const combinedStream = new MediaStream([
-        ...videoStream.getVideoTracks(),
-        ...audioStream.getAudioTracks()
-      ])
-      
-      // Create MediaRecorder
-      const mediaRecorder = new MediaRecorder(combinedStream, {
-        mimeType: 'video/webm;codecs=vp8,opus',
-        videoBitsPerSecond: 2500000, // 2.5 Mbps
-        audioBitsPerSecond: 128000,  // 128 kbps
-      })
-      
-      mediaRecorderRef.current = mediaRecorder
-      recordedChunksRef.current = []
-      
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          recordedChunksRef.current.push(event.data)
-          console.log('[Video] Chunk recorded:', event.data.size, 'bytes')
-        }
-      }
-      
-      mediaRecorder.onstop = async () => {
-        console.log('[Video] Recording stopped, processing...')
-        setIsProcessingVideo(true)
-        
-        // Create video blob
-        const videoBlob = new Blob(recordedChunksRef.current, { type: 'video/webm' })
-        const videoUrl = URL.createObjectURL(videoBlob)
-        setRecordedVideoUrl(videoUrl)
-        
-        // Extract audio for analysis
-        const audioBlob = new Blob(recordedChunksRef.current, { type: 'audio/webm' })
-        
-        console.log('[Video] ✓ Video ready:', videoBlob.size, 'bytes')
-        console.log('[Video] ✓ Extracting audio for analysis...')
-        
-        // Send for analysis
-        await analyzeRecording(audioBlob)
-        
-        setIsProcessingVideo(false)
-        setIsRecordingVideo(false)
-        
-        // Stop animation
-        if (animationId) {
-          cancelAnimationFrame(animationId)
-        }
-      }
-      
-      mediaRecorder.start(1000) // Record in 1-second chunks
-      setIsRecordingVideo(true)
-      
-      console.log('[Video] ✓ Video recording started')
-      
-    } catch (error) {
-      console.error('[Video] Failed to start video recording:', error)
-      setErrorMsg('Failed to start video recording')
-    }
-  }
-
-  // Analyze the recorded audio
-  async function analyzeRecording(audioBlob: Blob) {
-    try {
-      console.log('[Analysis] Uploading recording for analysis...')
-      
-      // Convert WebM to a format the backend expects (create a File object)
-      const audioFile = new File([audioBlob], 'live-recording.webm', { type: 'audio/webm' })
-      
-      const result = await apiClient.uploadRecording(audioFile)
-      
-      if (result) {
-        console.log('[Analysis] ✓ Upload successful, call_id:', result.call_id)
-        setAnalysisCallId(result.call_id)
-        setStatus('analyzing')
-      } else {
-        console.error('[Analysis] Upload failed')
-        setErrorMsg('Failed to upload recording for analysis')
-      }
-    } catch (error) {
-      console.error('[Analysis] Error analyzing recording:', error)
-      setErrorMsg('Analysis failed - check backend connection')
-    }
-  }
-
   // Stop recording
   async function stopRecording() {
-    console.log('[VoiceDetection] 🛑 Stopping recording...')
+    recordingRef.current = false
+    isSpeakingRef.current = false
     setRecording(false)
     setStatus('idle')
     setIsSpeaking(false)
     setSilenceDuration(0)
 
-    // Stop video recording
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      console.log('[Video] Stopping MediaRecorder...')
-      mediaRecorderRef.current.stop()
+    stopSpeechRecognition()
+
+    if (videoDrawIntervalRef.current) {
+      clearInterval(videoDrawIntervalRef.current)
+      videoDrawIntervalRef.current = null
     }
 
-    // Clear keep-alive interval
-    if (keepAliveIntervalRef.current) {
-      clearInterval(keepAliveIntervalRef.current)
-      keepAliveIntervalRef.current = null
-    }
-    
-    // Clear silence check interval
     if (silenceCheckIntervalRef.current) {
       clearInterval(silenceCheckIntervalRef.current)
       silenceCheckIntervalRef.current = null
     }
 
-    // Reset buffer position to prevent stale buffer state on restart
+    // Flush remaining buffered audio if at least 0.5s captured
+    if (bufferPositionRef.current > SAMPLE_RATE && sessionIdRef.current) {
+      const rem = bufferRef.current.slice(0, bufferPositionRef.current)
+      await sendStreamChunk(rem, hadSpeechInChunkRef.current)
+    }
     bufferPositionRef.current = 0
 
-    // Stop processor
     if (processorRef.current) {
       processorRef.current.disconnect()
       processorRef.current = null
     }
 
-    // Close audio context
     if (audioContextRef.current) {
-      await audioContextRef.current.close()
+      await audioContextRef.current.close().catch(() => {})
       audioContextRef.current = null
     }
 
-    // Stop media stream
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop()
+    }
+
     if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach(track => track.stop())
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop())
       mediaStreamRef.current = null
     }
 
-    // Cleanup session on backend
-    if (sessionId) {
+    if (sessionIdRef.current) {
+      const sid = sessionIdRef.current
+      sessionIdRef.current = null
       try {
-        await apiClient.deleteVoiceStream(sessionId)
-        console.log('[VoiceDetection] ✓ Session cleaned up')
-      } catch (error) {
-        console.error('[VoiceDetection] Error deleting session:', error)
+        await apiClient.deleteVoiceStream(sid)
+      } catch {
+        // Ignore cleanup error
       }
-      setSessionId(null)
     }
 
-    // Reset waveform
-    setWaveformData(new Float32Array(SAMPLE_RATE))
-    
-    console.log('[VoiceDetection] ✓ Recording stopped')
+    waveformDataRef.current = new Float32Array(1024)
   }
 
-  // Cleanup on unmount
+  // Cleanup only when truly unmounting
   useEffect(() => {
     return () => {
-      if (recording) {
-        console.log('[VoiceDetection] Component unmounting - cleaning up')
-        stopRecording()
+      if (recordingRef.current) {
+        void stopRecording()
       }
     }
-  }, [recording])
+  }, [])
 
-  // Get status badge
-  function getStatusBadge() {
-    if (status === 'error') {
-      return (
-        <div className="risk-badge badge--high" role="status">
-          <AlertCircleIcon size={12} />
-          <span>Error</span>
-        </div>
-      )
+  // Seek media players to a specific word/segment timestamp
+  function seekToTimestamp(sec: number) {
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.currentTime = sec
+      audioPlayerRef.current.play().catch(() => {})
     }
-
-    if (status === 'listening') {
-      return (
-        <div className="risk-badge badge--medium" role="status">
-          <ActivityIcon size={12} className="analysis-status__spinner" />
-          <span>Listening...</span>
-        </div>
-      )
+    if (videoPlayerRef.current) {
+      videoPlayerRef.current.currentTime = sec
     }
-
-    if (status === 'analyzing') {
-      return (
-        <div className="risk-badge badge--low" role="status">
-          <CheckCircle2Icon size={12} />
-          <span>Analyzing</span>
-        </div>
-      )
-    }
-
-    return null
   }
 
-  // Get result badge
-  function getResultBadge() {
-    if (spoofProb === null || confidence === 'insufficient_data') return null
-
-    const isHuman = spoofProb < 0.5
-    const highConfidence = confidence === 'high' || confidence === 'medium'
-
-    if (highConfidence) {
-      return (
-        <div
-          className={`analysis-status ${isHuman ? 'analysis-status--success' : 'analysis-status--error'}`}
-          role="status"
-        >
-          {isHuman ? (
-            <CheckCircle2Icon size={16} className="analysis-status__icon" />
-          ) : (
-            <AlertCircleIcon size={16} className="analysis-status__icon" />
-          )}
-          <div className="analysis-status__text">
-            <strong>{isHuman ? 'Human Voice Detected' : 'AI-Generated Voice Detected'}</strong>
-          </div>
-        </div>
-      )
+  // Correlate every spoken word with its real timestamped voice spoof probability (never mock data)
+  const analyzedWords = useMemo<AnalyzedWord[]>(() => {
+    const findSpoofAt = (t: number): number | null => {
+      const match = chunkTimeline.find((c) => t >= c.startSec && t <= c.endSec)
+      if (match && match.spoofProb !== null) return match.spoofProb
+      if (
+        fullReport?.analysis_mode === 'real' &&
+        fullReport?.voice?.spoof_prob !== null &&
+        fullReport?.voice?.spoof_prob !== undefined
+      ) {
+        return fullReport.voice.spoof_prob
+      }
+      return spoofProb
     }
 
-    return null
+    const isMockReport =
+      fullReport?.analysis_mode === 'mock' || fullReport?.transcript?.is_mock === true
+
+    const segments = !isMockReport ? fullReport?.transcript?.segments : undefined
+    if (segments && segments.length > 0) {
+      const list: AnalyzedWord[] = []
+      segments.forEach((seg, sIdx) => {
+        if (seg.words && seg.words.length > 0) {
+          seg.words.forEach((wObj, wIdx) => {
+            const clean = wObj.word.toLowerCase().replace(/[^a-z0-9]/g, '')
+            list.push({
+              id: `whisper-${sIdx}-${wIdx}`,
+              word: wObj.word,
+              startSec: wObj.start,
+              endSec: wObj.end,
+              spoofProb: findSpoofAt((wObj.start + wObj.end) / 2),
+              isRiskWord: RISK_KEYWORDS.has(clean),
+              speaker: seg.speaker || 'Caller / Mic',
+            })
+          })
+          return
+        }
+
+        const words = seg.text.trim().split(/\s+/).filter(Boolean)
+        const duration = Math.max(0.25, seg.end - seg.start)
+        const step = duration / Math.max(1, words.length)
+        words.forEach((w, wIdx) => {
+          const wStart = seg.start + wIdx * step
+          const wEnd = wStart + step
+          const clean = w.toLowerCase().replace(/[^a-z0-9]/g, '')
+          list.push({
+            id: `seg-${sIdx}-${wIdx}`,
+            word: w,
+            startSec: wStart,
+            endSec: wEnd,
+            spoofProb: findSpoofAt((wStart + wEnd) / 2),
+            isRiskWord: RISK_KEYWORDS.has(clean),
+            speaker: seg.speaker || 'Caller / Mic',
+          })
+        })
+      })
+      return list
+    }
+
+    return liveWords.map((lw, idx) => {
+      const clean = lw.word.toLowerCase().replace(/[^a-z0-9]/g, '')
+      return {
+        id: `live-${idx}`,
+        word: lw.word,
+        startSec: lw.startSec,
+        endSec: lw.endSec,
+        spoofProb: findSpoofAt((lw.startSec + lw.endSec) / 2),
+        isRiskWord: RISK_KEYWORDS.has(clean),
+        speaker: lw.speaker,
+      }
+    })
+  }, [fullReport, liveWords, chunkTimeline, spoofProb])
+
+  function downloadJsonReport() {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      call_id: analysisCallId,
+      overall_spoof_prob: spoofProb,
+      confidence,
+      chunks_timeline: chunkTimeline,
+      word_voice_analysis: analyzedWords,
+      forensic_report: fullReport,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `vishwas-voice-analysis-${analysisCallId || Date.now()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
-  // Get spoof probability color
   function getSpoofColor(prob: number): string {
-    if (prob < 0.3) return '#10b981' // green
-    if (prob < 0.7) return '#f59e0b' // yellow
-    return '#ef4444' // red
+    if (prob < 0.35) return '#10B981'
+    if (prob < 0.65) return '#F59E0B'
+    return '#EF4444'
   }
 
   return (
@@ -685,47 +919,53 @@ export function VoiceDetectionPage() {
           <MicVocalIcon size={20} strokeWidth={1.75} />
         </div>
         <div>
-          <h1 className="page-heading__title">Real-Time Voice Detection</h1>
+          <h1 className="page-heading__title">Live Voice &amp; Word-by-Word Analysis</h1>
           <p className="page-heading__subtitle">
-            Stream live audio from your microphone to detect AI-generated voice spoofing in real-time.
+            Stream live microphone audio (continues across app screen switches), record video &amp; WAV audio, and analyze every spoken word with voice spoof scores.
           </p>
         </div>
       </div>
 
-      {/* Main grid layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', maxWidth: '900px' }}>
-        
-        {/* Control Card */}
-        <div className="analyse-pipeline-card" style={{ padding: '2rem' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            
-            {/* Status badge */}
-            {getStatusBadge()}
-
-            {/* Waveform visualization */}
-            <div>
-              <label className="text-sm font-medium text-slate-300 mb-2 block">
-                Audio Waveform
-              </label>
-              <canvas
-                ref={canvasRef}
-                width={800}
-                height={120}
-                style={{
-                  width: '100%',
-                  height: '120px',
-                  borderRadius: '8px',
-                  border: '1px solid rgb(51, 65, 85)',
-                  backgroundColor: 'rgb(15, 23, 42)',
-                }}
-                aria-label="Audio waveform visualization"
-              />
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1.5rem', maxWidth: '980px' }}>
+        {/* Live Capture Control Card */}
+        <div className="analyse-pipeline-card" style={{ padding: '1.75rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <span className="text-sm font-medium text-slate-300">Live Microphone Waveform</span>
+              {status === 'listening' && (
+                <span className="risk-badge badge--medium">
+                  <ActivityIcon size={12} /> Listening (Active Across Screens)
+                </span>
+              )}
+              {status === 'analyzing' && (
+                <span className="risk-badge badge--low">
+                  <CheckCircle2Icon size={12} /> Streaming AASIST-L Analysis
+                </span>
+              )}
+              {status === 'error' && (
+                <span className="risk-badge badge--high">
+                  <AlertCircleIcon size={12} /> Error
+                </span>
+              )}
             </div>
 
-            {/* Start/Stop button */}
+            <canvas
+              ref={canvasRef}
+              width={900}
+              height={130}
+              style={{
+                width: '100%',
+                height: '130px',
+                borderRadius: '10px',
+                border: '1px solid var(--color-border)',
+                backgroundColor: '#0B1220',
+              }}
+              aria-label="Audio waveform visualization"
+            />
+
             <button
               className="btn-primary"
-              style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}
+              style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '0.8rem' }}
               disabled={status === 'requesting-mic'}
               onClick={recording ? stopRecording : startRecording}
             >
@@ -737,7 +977,7 @@ export function VoiceDetectionPage() {
               ) : recording ? (
                 <>
                   <MicOffIcon size={16} />
-                  Stop Listening
+                  Stop Listening &amp; Generate Full Analysis
                 </>
               ) : (
                 <>
@@ -747,193 +987,331 @@ export function VoiceDetectionPage() {
               )}
             </button>
 
-            {/* Error banner */}
-            {status === 'error' && errorMsg && (
+            {errorMsg && (
               <div className="analysis-status analysis-status--error" role="alert">
                 <AlertCircleIcon size={16} className="analysis-status__icon" />
                 <div className="analysis-status__text">
-                  <strong>Error:</strong>
+                  <strong>Notice:</strong>
                   <span> {errorMsg}</span>
                 </div>
               </div>
             )}
 
-            {/* Empty state */}
-            {!recording && status === 'idle' && !errorMsg && (
-              <div className="info-card" style={{ marginTop: 0 }}>
-                <p className="info-card__text" style={{ textAlign: 'center' }}>
-                  Click <strong>Start Listening</strong> to begin live voice analysis.
-                  Your audio is processed in real-time and sent to the backend for spoof detection.
-                  <br />
-                  <strong>Recording continues even when you switch tabs or minimize the browser.</strong>
-                </p>
-              </div>
-            )}
-
-            {/* Active recording notice */}
             {recording && (
-              <div className="analysis-status analysis-status--success" role="status">
-                <CheckCircle2Icon size={16} className="analysis-status__icon" />
-                <div className="analysis-status__text">
-                  <strong>Recording Active</strong>
-                  <span> • Continues in background even if you switch tabs</span>
-                </div>
-              </div>
-            )}
-            
-            {/* Voice Activity Indicator */}
-            {recording && (
-              <div 
-                className="analysis-status" 
-                style={{
-                  backgroundColor: isSpeaking ? 'rgba(16, 185, 129, 0.1)' : 'rgba(100, 116, 139, 0.1)',
-                  borderColor: isSpeaking ? 'rgba(16, 185, 129, 0.3)' : 'rgba(100, 116, 139, 0.3)',
-                  transition: 'all 0.3s ease',
-                }}
-                role="status"
-              >
-                <div 
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div
+                  className="analysis-status"
                   style={{
-                    width: '12px',
-                    height: '12px',
-                    borderRadius: '50%',
-                    backgroundColor: isSpeaking ? '#10b981' : '#64748b',
-                    animation: isSpeaking ? 'pulse 1.5s ease-in-out infinite' : 'none',
-                    marginRight: '8px',
+                    backgroundColor: isSpeaking ? 'rgba(16, 185, 129, 0.1)' : 'rgba(100, 116, 139, 0.1)',
+                    borderColor: isSpeaking ? 'rgba(16, 185, 129, 0.35)' : 'rgba(100, 116, 139, 0.3)',
                   }}
-                />
-                <div className="analysis-status__text">
-                  <strong>{isSpeaking ? '🎤 Voice Detected' : '🔇 No Speech Detected'}</strong>
-                  {!isSpeaking && silenceDuration > 0 && (
-                    <span> • Silent for {silenceDuration}s</span>
-                  )}
+                  role="status"
+                >
+                  <div
+                    style={{
+                      width: '10px',
+                      height: '10px',
+                      borderRadius: '50%',
+                      backgroundColor: isSpeaking ? '#10B981' : '#64748B',
+                      marginRight: '8px',
+                    }}
+                  />
+                  <div className="analysis-status__text">
+                    <strong>{isSpeaking ? 'Voice Detected — Capturing Speech & Tone' : 'Listening — Waiting for Speech'}</strong>
+                    {!isSpeaking && silenceDuration > 0 && <span> • Silent {silenceDuration}s</span>}
+                    <span> • Keeps running if you switch screens</span>
+                  </div>
                 </div>
+
+                {(liveWords.length > 0 || interimSpeech) && (
+                  <div className="p-3 rounded-lg bg-[#090D16] border border-[#223047] text-xs text-slate-300">
+                    <span className="text-emerald-400 font-semibold block mb-1">Live Captured Words:</span>
+                    <span>{liveWords.map((w) => w.word).join(' ')} </span>
+                    {interimSpeech && <span className="italic text-slate-400">{interimSpeech}</span>}
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
 
-        {/* Results Card */}
-        {(recording || spoofProb !== null) && (
-          <div className="analyse-pipeline-card" style={{ padding: '2rem' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-              
-              {/* Result badge */}
-              {getResultBadge()}
-
-              {/* Spoof Probability Gauge */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <label className="text-sm font-medium text-slate-300">
-                    Spoof Probability
-                  </label>
-                  <span className="text-2xl font-bold" style={{ color: spoofProb !== null ? getSpoofColor(spoofProb) : '#94a3b8' }}>
-                    {spoofProb !== null ? `${(spoofProb * 100).toFixed(1)}%` : '—'}
-                  </span>
+        {/* Real-Time Streaming Spoof Meter + Chunk Timeline */}
+        {(recording || chunksProcessed > 0 || spoofProb !== null) && (
+          <div className="analyse-pipeline-card" style={{ padding: '1.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Volume2Icon size={18} className="text-emerald-400" />
+                  <h2 className="text-base font-semibold text-slate-100">Live Voice Clone &amp; Chunk Telemetry</h2>
                 </div>
-                
-                {/* Progress bar */}
-                <div style={{
-                  width: '100%',
-                  height: '12px',
-                  backgroundColor: 'rgb(30, 41, 59)',
-                  borderRadius: '6px',
-                  overflow: 'hidden',
-                  border: '1px solid rgb(51, 65, 85)',
-                }}>
-                  <div
-                    style={{
-                      width: spoofProb !== null ? `${spoofProb * 100}%` : '0%',
-                      height: '100%',
-                      backgroundColor: spoofProb !== null ? getSpoofColor(spoofProb) : '#94a3b8',
-                      transition: 'width 0.3s ease, background-color 0.3s ease',
-                    }}
-                  />
+                <span className="text-2xl font-bold font-mono" style={{ color: spoofProb !== null ? getSpoofColor(spoofProb) : '#94A3B8' }}>
+                  {spoofProb !== null ? `${(spoofProb * 100).toFixed(1)}% Spoof` : 'Measuring...'}
+                </span>
+              </div>
+
+              <div style={{ width: '100%', height: '10px', backgroundColor: '#0B1220', borderRadius: '999px', overflow: 'hidden', border: '1px solid var(--color-border)' }}>
+                <div
+                  style={{
+                    width: spoofProb !== null ? `${Math.min(100, spoofProb * 100)}%` : '0%',
+                    height: '100%',
+                    backgroundColor: spoofProb !== null ? getSpoofColor(spoofProb) : '#94A3B8',
+                    transition: 'width 300ms ease, background-color 300ms ease',
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem' }}>
+                <div>
+                  <span className="text-xs text-slate-400 block">Verdict</span>
+                  <strong className="text-sm text-slate-100">
+                    {spoofProb === null ? 'Listening...' : spoofProb >= 0.6 ? 'AI Voice Suspected' : 'Natural Human Voice'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-xs text-slate-400 block">Confidence</span>
+                  <strong className="text-sm text-slate-100 capitalize">{confidence || 'Measuring'}</strong>
+                </div>
+                <div>
+                  <span className="text-xs text-slate-400 block">Chunks Analyzed</span>
+                  <strong className="text-sm text-slate-100 font-mono">
+                    {chunksProcessed} ({(chunksProcessed * 1.5).toFixed(1)}s)
+                  </strong>
                 </div>
               </div>
 
-              {/* Info grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              {chunkTimeline.length > 0 && (
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">Confidence Level</label>
-                  <p className="text-sm font-medium text-slate-200 capitalize">
-                    {confidence || 'Insufficient data'}
-                  </p>
+                  <span className="text-xs text-slate-400 block mb-2">1.5s Voice Window Timeline:</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    {chunkTimeline.map((c) => {
+                      const pct = c.spoofProb !== null ? `${(c.spoofProb * 100).toFixed(0)}%` : '—'
+                      const col = c.spoofProb !== null ? getSpoofColor(c.spoofProb) : '#64748B'
+                      return (
+                        <button
+                          key={c.index}
+                          type="button"
+                          onClick={() => seekToTimestamp(c.startSec)}
+                          title={`Click to play at ${c.startSec.toFixed(1)}s`}
+                          className="px-2.5 py-1 rounded-md text-[11px] font-mono border border-[#223047] bg-[#090D16] hover:border-emerald-500/50"
+                          style={{ color: col }}
+                        >
+                          #{c.index} ({c.startSec.toFixed(1)}s) · {pct}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-                <div>
-                  <label className="text-xs text-slate-400 block mb-1">Chunks Processed</label>
-                  <p className="text-sm font-medium text-slate-200">
-                    {chunksProcessed} <span className="text-slate-500">({(chunksProcessed * 1.5).toFixed(1)}s)</span>
-                  </p>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* Recorded Video & Analysis */}
-        {recordedVideoUrl && (
-          <div className="analyse-pipeline-card" style={{ padding: '2rem' }}>
+        {/* Recorded Media, Downloads & Word-by-Word Forensic Analysis */}
+        {(recordedVideoUrl || recordedAudioUrl) && (
+          <div className="analyse-pipeline-card" style={{ padding: '1.75rem' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                <CheckCircle2Icon size={20} className="text-emerald-400" />
-                <h3 className="text-lg font-semibold text-slate-200">📹 Recorded Session Video</h3>
-              </div>
-              
-              {/* Video Player */}
-              <video
-                src={recordedVideoUrl}
-                controls
-                style={{
-                  width: '100%',
-                  borderRadius: '12px',
-                  border: '2px solid rgb(51, 65, 85)',
-                  backgroundColor: '#000',
-                }}
-                aria-label="Recorded session video with waveform visualization"
-              />
-              
-              {/* Processing Status */}
-              {isProcessingVideo && (
-                <div className="analysis-status" style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)' }}>
-                  <RefreshCwIcon size={16} className="analysis-status__spinner" />
-                  <div className="analysis-status__text">
-                    <strong>Processing video and analyzing audio...</strong>
-                  </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                  <CheckCircle2Icon size={20} className="text-emerald-400" />
+                  <h3 className="text-lg font-semibold text-slate-100">Recorded Session, Downloads &amp; Analysis</h3>
                 </div>
-              )}
-              
-              {/* Analysis Status */}
-              {analysisCallId && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <div className="analysis-status analysis-status--success">
-                    <CheckCircle2Icon size={16} />
-                    <div className="analysis-status__text">
-                      <strong>Audio uploaded for analysis!</strong>
-                      <span> • Call ID: {analysisCallId}</span>
-                    </div>
+                {analysisStatus && (
+                  <span className={`risk-badge ${analysisStatus === 'completed' ? 'badge--low' : 'badge--medium'}`}>
+                    Forensic Status: {analysisStatus.toUpperCase()}
+                  </span>
+                )}
+              </div>
+
+              {/* Audio + Video Players */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
+                {recordedVideoUrl && (
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 mb-2">
+                      <VideoIcon size={14} className="text-emerald-400" />
+                      Recorded Session Video (Waveform + Live Spoof Overlay)
+                    </label>
+                    <video
+                      ref={videoPlayerRef}
+                      src={recordedVideoUrl}
+                      controls
+                      style={{
+                        width: '100%',
+                        borderRadius: '10px',
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: '#090D16',
+                      }}
+                    />
                   </div>
-                  
-                  {/* View Report Button */}
-                  <a
-                    href={`/analysis/${analysisCallId}`}
-                    className="btn-primary"
-                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}
-                  >
-                    📊 View Full Analysis Report
-                  </a>
-                  
-                  {/* Download Video Button */}
+                )}
+
+                {recordedAudioUrl && (
+                  <div className="p-3.5 rounded-xl bg-[#090D16] border border-[#223047]">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5 mb-2">
+                      <FileAudioIcon size={14} className="text-emerald-400" />
+                      Recorded 16kHz WAV Audio Track
+                    </label>
+                    <audio ref={audioPlayerRef} src={recordedAudioUrl} controls style={{ width: '100%' }} />
+                  </div>
+                )}
+              </div>
+
+              {/* Download & Action Buttons — ALWAYS available when media exists */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.75rem' }}>
+                {recordedVideoUrl && (
                   <a
                     href={recordedVideoUrl}
-                    download="vishwas-voice-analysis.webm"
+                    download={`vishwas-session-video-${Date.now()}.webm`}
                     className="btn-ghost"
-                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}
+                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
                   >
-                    💾 Download Video
+                    <DownloadIcon size={15} />
+                    Download Video (.webm)
                   </a>
+                )}
+
+                {recordedAudioUrl && (
+                  <a
+                    href={recordedAudioUrl}
+                    download={`vishwas-session-audio-${Date.now()}.wav`}
+                    className="btn-ghost"
+                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
+                  >
+                    <DownloadIcon size={15} />
+                    Download Audio (.wav)
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={downloadJsonReport}
+                  className="btn-ghost"
+                  style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
+                >
+                  <BarChart3Icon size={15} />
+                  Download Analysis (.json)
+                </button>
+
+                {analysisCallId && onViewReport && (
+                  <button
+                    type="button"
+                    onClick={() => onViewReport(analysisCallId)}
+                    className="btn-primary"
+                    style={{ justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
+                  >
+                    Full Report <ArrowRightIcon size={15} />
+                  </button>
+                )}
+              </div>
+
+              {isProcessingMedia && (
+                <div className="analysis-status" style={{ backgroundColor: 'rgba(16, 185, 129, 0.08)' }}>
+                  <RefreshCwIcon size={16} className="analysis-status__spinner" />
+                  <div className="analysis-status__text">
+                    <strong>Running full speech transcription &amp; Trust Judge analysis...</strong>
+                  </div>
                 </div>
               )}
+
+              {/* Forensic Verdict Summary */}
+              {fullReport && (
+                <div className="p-4 rounded-xl bg-[#090D16] border border-[#223047] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs uppercase tracking-wider text-slate-400">Trust Judge Verdict</span>
+                      <div className="flex items-baseline gap-2 mt-0.5">
+                        <span className="text-3xl font-bold font-mono text-emerald-400">{fullReport.score}</span>
+                        <span className="text-xs text-slate-400">/ 100 Risk Score</span>
+                        <span className="risk-badge badge--medium">{fullReport.level}</span>
+                      </div>
+                    </div>
+                    {fullReport.voice?.spoof_prob !== null && fullReport.voice?.spoof_prob !== undefined && (
+                      <div className="text-right">
+                        <span className="text-xs text-slate-400 block">Voice Anti-Spoof</span>
+                        <span className="text-sm font-mono font-semibold text-slate-100">
+                          {(fullReport.voice.spoof_prob * 100).toFixed(1)}% ({fullReport.voice.model || 'AASIST-L'})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {fullReport.reasons.length > 0 && (
+                    <div className="space-y-1 pt-2 border-t border-[#223047]">
+                      <span className="text-xs font-semibold text-slate-300">Key Findings:</span>
+                      {fullReport.reasons.map((r, i) => (
+                        <p key={i} className="text-xs text-slate-400">• {r}</p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Word-by-Word + Voice Synchronization Analysis */}
+              <div className="p-4 rounded-xl bg-[#090D16] border border-[#223047] space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileTextIcon size={16} className="text-emerald-400" />
+                    <h4 className="text-sm font-semibold text-slate-100">
+                      Word-by-Word Voice Analysis ({analyzedWords.length} words)
+                    </h4>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Click any word to jump audio playback to that exact voice moment
+                  </span>
+                </div>
+
+                {analyzedWords.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">
+                    {isProcessingMedia
+                      ? 'Transcribing speech segments and aligning each word with voice spoof windows...'
+                      : 'No spoken words captured in this recording. Speak clearly near the microphone to inspect word-level voice analysis.'}
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    {analyzedWords.map((item) => {
+                      const probPct = item.spoofProb !== null ? `${(item.spoofProb * 100).toFixed(0)}%` : '—'
+                      const isSynth = item.spoofProb !== null && item.spoofProb >= 0.6
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => seekToTimestamp(item.startSec)}
+                          title={`${item.speaker} • ${formatSec(item.startSec)}–${formatSec(item.endSec)} • Voice Spoof: ${probPct}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            padding: '0.32rem 0.55rem',
+                            borderRadius: '7px',
+                            border: item.isRiskWord
+                              ? '1px solid rgba(239, 68, 68, 0.55)'
+                              : isSynth
+                              ? '1px solid rgba(245, 158, 11, 0.45)'
+                              : '1px solid #223047',
+                            backgroundColor: item.isRiskWord
+                              ? 'rgba(239, 68, 68, 0.14)'
+                              : isSynth
+                              ? 'rgba(245, 158, 11, 0.1)'
+                              : 'rgba(255, 255, 255, 0.03)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <PlayIcon size={10} className="text-emerald-400" />
+                          <span className="text-xs font-medium text-slate-100">{item.word}</span>
+                          {item.isRiskWord && <ShieldAlertIcon size={11} className="text-red-400" />}
+                          <span
+                            className="text-[10px] font-mono"
+                            style={{
+                              color: item.spoofProb !== null ? getSpoofColor(item.spoofProb) : '#94A3B8',
+                            }}
+                          >
+                            {formatSec(item.startSec)} · {probPct}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -941,8 +1319,7 @@ export function VoiceDetectionPage() {
         {/* Privacy notice */}
         <aside className="info-card" aria-label="Privacy note">
           <p className="info-card__text">
-            <strong>Privacy-first:</strong> Audio is streamed in 1.5-second chunks and processed immediately.
-            No recordings are permanently stored. The backend analyzes each chunk and discards it after processing.
+            <strong>Background &amp; Multi-Screen Listening:</strong> Live voice capture continues smoothly even when you switch VISHWAS screens or browser tabs. Stop listening whenever you are ready to generate downloadable video, WAV audio, and word-by-word voice analysis.
           </p>
         </aside>
       </div>

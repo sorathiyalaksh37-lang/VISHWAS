@@ -6,6 +6,14 @@ from datetime import datetime
 from typing import Optional, List
 
 
+class WordTimestamp(BaseModel):
+    """Word-level ASR timestamp and confidence."""
+    word: str
+    start: float = Field(..., ge=0)
+    end: float = Field(..., ge=0)
+    probability: Optional[float] = Field(None, ge=0.0, le=1.0)
+
+
 class TranscriptSegment(BaseModel):
     """A segment of transcribed speech."""
     start: float = Field(..., ge=0, description="Start time in seconds")
@@ -18,6 +26,7 @@ class TranscriptSegment(BaseModel):
     is_final: Optional[bool] = Field(None, description="Whether text is committed (True) or partial/provisional (False). None = unknown (treat as partial)")
     confidence: Optional[float] = Field(None, ge=0.0, le=1.0, description="ASR confidence score 0-1, if available")
     session_id: Optional[str] = Field(None, description="Session/chunk identifier for deduplication")
+    words: Optional[List[WordTimestamp]] = Field(None, description="Optional word-level timestamps")
     
     @field_validator('end')
     @classmethod
