@@ -1,12 +1,12 @@
 """
 Voice Layer — Synthetic-speech detection and voiceprint matching.
 
-Implementation Plan §5.4 (NEW in v3):
+Implementation Plan §5.4 (Phase 2 Enhanced):
 
   Check A: Synthetic-speech / spoof detection
-    - Uses a pretrained deepfake / anti-spoofing model
-    - Primary: wav2vec2-based deepfake classifier (HuggingFace)
-    - Fallback: AASIST-compatible interface
+    - Uses pretrained anti-spoofing models
+    - Models: AASIST-L (primary), RawNet2, wav2vec2 (fallback)
+    - Model selection via config: settings.voice_model
     - Output: spoof_prob ∈ [0, 1]
 
   Check B: Voiceprint match
@@ -19,6 +19,7 @@ Design rules (from plan):
   2. Stores embeddings only, never raw audio
   3. Quality gate: short duration / low SNR → "inconclusive"
   4. Degrades gracefully to "unavailable" on any failure
+  5. Model-agnostic interface (Phase 2): same VoiceEvidence schema regardless of model
 """
 import logging
 import time
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.audio.preprocessor import get_audio_duration, estimate_snr
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +46,21 @@ except ImportError:
     TORCH_AVAILABLE = False
     logger.warning("PyTorch not installed — voice layer will be unavailable.")
 
+# AASIST model (Phase 2)
+try:
+    from app.audio.aasist_model import get_aasist_detector, AASISTDetector
+    AASIST_AVAILABLE = True
+except ImportError:
+    AASIST_AVAILABLE = False
+    logger.info("AASIST model not available")
+
+# Wav2Vec2 model (fallback)
 try:
     from transformers import AutoFeatureExtractor, AutoModelForAudioClassification  # type: ignore
     TRANSFORMERS_AVAILABLE = True
 except ImportError:
     TRANSFORMERS_AVAILABLE = False
-    logger.warning("transformers not installed — Check A (spoof detection) unavailable.")
+    logger.warning("transformers not installed — wav2vec2 fallback unavailable.")
 
 try:
     from speechbrain.inference.speaker import SpeakerRecognition  # type: ignore
@@ -62,28 +73,13 @@ except ImportError:
 MIN_SPEECH_SECONDS = 3.0     # require at least 3s of speech
 MIN_SNR_DB = 5.0             # require SNR ≥ 5 dB
 
-# Spoof detection model (HuggingFace, wav2vec2-based deepfake classifier)
-# 
-# INTEGRATED MODEL: Vansh180/deepfake-audio-wav2vec2
-# - Fine-tuned specifically for audio spoof detection on ASVspoof 2021 PA dataset
-# - Binary classification: bonafide (real) vs spoof (synthetic/deepfake)
-# - Reported performance: 92.8% accuracy, 89.7% precision, 88.0% recall
-# - Architecture: facebook/wav2vec2-base with classification head
-# - Input: 16kHz mono audio
-# - Output: logits where class 0 = bonafide, class 1 = spoof
-# 
-# Source: https://huggingface.co/Vansh180/deepfake-audio-wav2vec2
-# Training data: ASVspoof 2021 PA (Physical Access) dataset
-# License: Assumed MIT (inherits from wav2vec2-base) - verify for commercial use
-# 
-# Note: This model is trained on ASVspoof datasets which may not fully represent
-# real-world Indian English telephone calls. Performance may degrade on:
-# - Compressed telephony audio (8kHz narrowband)
-# - Heavy background noise
-# - Indian English accents and code-mixing
-# - Novel TTS systems not in training data
+# Phase 2: Multi-model support
+# - AASIST-L (primary): Official AASIST model from CLOVA AI
+# - RawNet2: End-to-end raw waveform model
+# - wav2vec2 (fallback): Vansh180/deepfake-audio-wav2vec2
 #
-SPOOF_MODEL_ID = "Vansh180/deepfake-audio-wav2vec2"
+# Model selection controlled by settings.voice_model
+SPOOF_MODEL_ID_WAV2VEC2 = "Vansh180/deepfake-audio-wav2vec2"
 
 # SpeechBrain ECAPA-TDNN for voiceprints
 ECAPA_SOURCE = "speechbrain/spkrec-ecapa-voxceleb"
@@ -119,35 +115,86 @@ class VoiceLayer:
     """
     Orchestrates Check A (synthetic detection) and Check B (voiceprint).
     Designed to run as a background task — never blocks ASR.
+    
+    Phase 2: Multi-model support for voice anti-spoofing.
     """
 
     def __init__(self):
-        self._spoof_extractor = None
-        self._spoof_model = None
+        self._spoof_model = None          # Can be AASISTDetector or wav2vec2 model
+        self._spoof_extractor = None       # For wav2vec2 only
         self._ecapa_model = None
         self._spoof_loaded = False
         self._ecapa_loaded = False
+        self._model_type = None            # 'aasist', 'rawnet2', or 'wav2vec2'
 
     # ── Check A: Spoof / Deepfake Detection ───────────────────────────────────
 
     def _load_spoof_model(self) -> bool:
-        """Lazy-load the spoof detection model."""
+        """
+        Lazy-load the spoof detection model based on settings.voice_model.
+        
+        Returns:
+            True if model loaded successfully
+        """
         if self._spoof_loaded:
             return self._spoof_model is not None
 
         self._spoof_loaded = True
+        
+        # Determine which model to load
+        voice_model = settings.voice_model.lower()
+        logger.info(f"Loading voice anti-spoof model: {voice_model}")
+        
+        # Option 1: AASIST-L (primary)
+        if voice_model == "aasist":
+            if not AASIST_AVAILABLE:
+                logger.warning("AASIST requested but not available, falling back to wav2vec2")
+                return self._load_wav2vec2_model()
+            
+            try:
+                self._spoof_model = get_aasist_detector(
+                    model_path=settings.aasist_model_path,
+                    device=settings.voice_model_device,
+                    temperature=settings.voice_model_temperature,
+                )
+                self._model_type = 'aasist'
+                logger.info("AASIST model loaded ✓")
+                return True
+            except Exception as e:
+                logger.error(f"Failed to load AASIST: {e}", exc_info=True)
+                logger.info("Falling back to wav2vec2")
+                return self._load_wav2vec2_model()
+        
+        # Option 2: RawNet2 (future)
+        elif voice_model == "rawnet2":
+            logger.warning("RawNet2 not yet implemented, falling back to wav2vec2")
+            return self._load_wav2vec2_model()
+        
+        # Option 3: wav2vec2 (fallback)
+        else:
+            return self._load_wav2vec2_model()
+    
+    def _load_wav2vec2_model(self) -> bool:
+        """
+        Load wav2vec2 model (fallback option).
+        
+        Returns:
+            True if model loaded successfully
+        """
         if not TRANSFORMERS_AVAILABLE or not TORCH_AVAILABLE:
             logger.warning("Check A unavailable: transformers or torch missing.")
             return False
+        
         try:
-            logger.info(f"Loading spoof model: {SPOOF_MODEL_ID}…")
-            self._spoof_extractor = AutoFeatureExtractor.from_pretrained(SPOOF_MODEL_ID)
-            self._spoof_model = AutoModelForAudioClassification.from_pretrained(SPOOF_MODEL_ID)
+            logger.info(f"Loading wav2vec2 model: {SPOOF_MODEL_ID_WAV2VEC2}…")
+            self._spoof_extractor = AutoFeatureExtractor.from_pretrained(SPOOF_MODEL_ID_WAV2VEC2)
+            self._spoof_model = AutoModelForAudioClassification.from_pretrained(SPOOF_MODEL_ID_WAV2VEC2)
             self._spoof_model.eval()
-            logger.info("Spoof model loaded ✓")
+            self._model_type = 'wav2vec2'
+            logger.info("wav2vec2 model loaded ✓")
             return True
         except Exception as e:
-            logger.error(f"Failed to load spoof model: {e}")
+            logger.error(f"Failed to load wav2vec2 model: {e}")
             self._spoof_model = None
             return False
 
@@ -155,41 +202,54 @@ class VoiceLayer:
         """
         Run spoof detection on one audio window. Returns spoof_prob.
         
-        Model output conventions:
-        - logits shape: [batch, 2] for binary classification
-        - class 0 = bonafide (genuine speech)
-        - class 1 = spoof (synthetic/deepfake)
-        - spoof_prob = probability of class 1
+        Supports multiple model types (Phase 2):
+        - AASIST: Uses AASISTDetector.predict()
+        - RawNet2: (future) Uses RawNet2Detector.predict()
+        - wav2vec2: Uses transformers inference
         
         Returns:
             float in [0, 1] where higher = more likely spoof
         """
         try:
-            import torch
-            inputs = self._spoof_extractor(
-                samples,
-                sampling_rate=16000,
-                return_tensors="pt",
-                padding=True,
-            )
-            with torch.no_grad():
-                logits = self._spoof_model(**inputs).logits
-                probs = torch.softmax(logits, dim=-1).squeeze()
+            # Route to appropriate model
+            if self._model_type == 'aasist':
+                # AASIST model
+                if isinstance(self._spoof_model, AASISTDetector):
+                    spoof_prob = self._spoof_model.predict(samples)
+                    return float(spoof_prob)
+                else:
+                    logger.warning("Model type is aasist but model is not AASISTDetector")
+                    return 0.5
+            
+            elif self._model_type == 'wav2vec2':
+                # wav2vec2 model (original implementation)
+                import torch
+                inputs = self._spoof_extractor(
+                    samples,
+                    sampling_rate=16000,
+                    return_tensors="pt",
+                    padding=True,
+                )
+                with torch.no_grad():
+                    logits = self._spoof_model(**inputs).logits
+                    probs = torch.softmax(logits, dim=-1).squeeze()
 
-            # Convention: class 0 = bonafide, class 1 = spoof
-            if probs.ndim == 0:
-                # Single-class edge case - should not happen with binary classifier
-                logger.warning("Model returned single class, expected binary. Using fallback.")
-                return 0.5
+                # Convention: class 0 = bonafide, class 1 = spoof
+                if probs.ndim == 0:
+                    logger.warning("Model returned single class, expected binary. Using fallback.")
+                    return 0.5
+                
+                if probs.shape[0] < 2:
+                    logger.warning(f"Model returned {probs.shape[0]} classes, expected 2.")
+                    return 0.5
+                
+                # Return probability of spoof class (index 1)
+                spoof_prob = float(probs[1].item())
+                return spoof_prob
             
-            if probs.shape[0] < 2:
-                # Unexpected: less than 2 classes
-                logger.warning(f"Model returned {probs.shape[0]} classes, expected 2.")
+            else:
+                logger.warning(f"Unknown model type: {self._model_type}")
                 return 0.5
-            
-            # Return probability of spoof class (index 1)
-            spoof_prob = float(probs[1].item())
-            return spoof_prob
             
         except Exception as e:
             logger.debug(f"Window spoof detection error: {e}")
@@ -387,6 +447,9 @@ class VoiceLayer:
                 )
 
             processing_time = round(time.perf_counter() - t0, 2)
+            
+            # Build model name string
+            model_name = self._get_model_name()
 
             return VoiceEvidence(
                 status="ok",
@@ -395,7 +458,7 @@ class VoiceLayer:
                 speaker_match=speaker_match,
                 duration_s=round(duration, 2),
                 snr_db=round(snr, 2),
-                model=f"Check A: {SPOOF_MODEL_ID} | Check B: {ECAPA_SOURCE}",
+                model=model_name,
                 processing_time_s=processing_time,
             )
 
@@ -406,6 +469,23 @@ class VoiceLayer:
                 processing_time_s=round(time.perf_counter() - t0, 2),
                 error=str(e),
             )
+    
+    def _get_model_name(self) -> str:
+        """Get human-readable model name for reporting."""
+        check_a_name = "Check A: "
+        
+        if self._model_type == 'aasist':
+            check_a_name += "AASIST-L"
+        elif self._model_type == 'rawnet2':
+            check_a_name += "RawNet2"
+        elif self._model_type == 'wav2vec2':
+            check_a_name += "wav2vec2-deepfake"
+        else:
+            check_a_name += "unavailable"
+        
+        check_b_name = f" | Check B: {ECAPA_SOURCE}" if SPEECHBRAIN_AVAILABLE else ""
+        
+        return check_a_name + check_b_name
 
 
 # ── Singleton ─────────────────────────────────────────────────────────────────

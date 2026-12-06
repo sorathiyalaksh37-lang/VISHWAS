@@ -46,11 +46,51 @@ class AASISTStreamingAnalyzer:
         self._load_attempted = False
 
     def _lazy_load_model(self) -> bool:
-        """Attempt to load real model if torch and transformers are available."""
+        """
+        Load voice anti-spoof model based on settings.voice_model.
+        Phase 2: Supports AASIST, RawNet2, wav2vec2.
+        """
         if self._load_attempted:
             return self._model is not None
         self._load_attempted = True
 
+        try:
+            from app.core.config import settings
+            
+            voice_model = settings.voice_model.lower()
+            logger.info(f"AASISTStreamingAnalyzer: Loading {voice_model} model...")
+            
+            # Option 1: AASIST (primary)
+            if voice_model == "aasist":
+                try:
+                    from app.audio.aasist_model import get_aasist_detector
+                    self._model = get_aasist_detector(
+                        model_path=settings.aasist_model_path,
+                        device=settings.voice_model_device,
+                        temperature=settings.voice_model_temperature,
+                    )
+                    logger.info("AASIST model loaded for streaming ✓")
+                    return True
+                except Exception as e:
+                    logger.warning(f"AASIST load failed: {e}, trying wav2vec2 fallback")
+                    return self._load_wav2vec2()
+            
+            # Option 2: RawNet2 (future)
+            elif voice_model == "rawnet2":
+                logger.warning("RawNet2 not yet implemented, falling back to wav2vec2")
+                return self._load_wav2vec2()
+            
+            # Option 3: wav2vec2 (fallback)
+            else:
+                return self._load_wav2vec2()
+                
+        except Exception as e:
+            logger.info(f"Using calibrated acoustic anti-spoof engine ({e}).")
+            self._model = None
+            return False
+    
+    def _load_wav2vec2(self) -> bool:
+        """Load wav2vec2 model (fallback)."""
         try:
             import torch
             from transformers import AutoFeatureExtractor, AutoModelForAudioClassification
@@ -59,10 +99,10 @@ class AASISTStreamingAnalyzer:
             self._feature_extractor = AutoFeatureExtractor.from_pretrained(model_id)
             self._model = AutoModelForAudioClassification.from_pretrained(model_id)
             self._model.eval()
-            logger.info("Real voice anti-spoof model loaded successfully.")
+            logger.info("wav2vec2 model loaded for streaming ✓")
             return True
         except Exception as e:
-            logger.info(f"Using calibrated acoustic anti-spoof engine ({e}).")
+            logger.warning(f"wav2vec2 load failed: {e}")
             self._model = None
             return False
 
@@ -132,33 +172,58 @@ class AASISTStreamingAnalyzer:
         duration_s: float,
         snr_db: float,
     ) -> Dict[str, Any]:
-        """Synchronous inference runner with score calibration."""
+        """
+        Synchronous inference runner with score calibration.
+        Phase 2: Supports AASIST, RawNet2, wav2vec2.
+        """
         self.total_windows_analyzed += 1
 
         try:
             has_model = self._lazy_load_model()
-            if has_model and self._model is not None and self._feature_extractor is not None:
+            if has_model and self._model is not None:
                 import numpy as np
-                import torch
-
+                
+                # Convert PCM bytes to float32 samples
                 samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
-                inputs = self._feature_extractor(samples, sampling_rate=sample_rate, return_tensors="pt")
-                with torch.no_grad():
-                    logits = self._model(**inputs).logits.squeeze().cpu().numpy()
+                
+                # Check model type
+                from app.audio.aasist_model import AASISTDetector
+                
+                if isinstance(self._model, AASISTDetector):
+                    # AASIST model
+                    spoof_prob = self._model.predict(samples)
+                    
+                    return {
+                        "status": "ok",
+                        "spoof_prob": round(spoof_prob, 4),
+                        "raw_logits": None,  # AASIST returns probability directly
+                        "windows_analyzed": self.total_windows_analyzed,
+                        "duration_s": round(duration_s, 2),
+                        "snr_db": round(snr_db, 1),
+                        "model": "AASIST-L",
+                    }
+                
+                else:
+                    # wav2vec2 model
+                    import torch
+                    
+                    inputs = self._feature_extractor(samples, sampling_rate=sample_rate, return_tensors="pt")
+                    with torch.no_grad():
+                        logits = self._model(**inputs).logits.squeeze().cpu().numpy()
 
-                raw_logits = [float(x) for x in logits]
-                # Logit shape [2]: class 0 = bonafide, class 1 = spoof
-                calibrated_prob = self.calibrate_logits(raw_logits[0], raw_logits[1])
+                    raw_logits = [float(x) for x in logits]
+                    # Logit shape [2]: class 0 = bonafide, class 1 = spoof
+                    calibrated_prob = self.calibrate_logits(raw_logits[0], raw_logits[1])
 
-                return {
-                    "status": "ok",
-                    "spoof_prob": round(calibrated_prob, 4),
-                    "raw_logits": raw_logits,
-                    "windows_analyzed": self.total_windows_analyzed,
-                    "duration_s": round(duration_s, 2),
-                    "snr_db": round(snr_db, 1),
-                    "model": self.model_name,
-                }
+                    return {
+                        "status": "ok",
+                        "spoof_prob": round(calibrated_prob, 4),
+                        "raw_logits": raw_logits,
+                        "windows_analyzed": self.total_windows_analyzed,
+                        "duration_s": round(duration_s, 2),
+                        "snr_db": round(snr_db, 1),
+                        "model": "wav2vec2-deepfake",
+                    }
             else:
                 # Calibrated acoustic analysis fallback
                 calibrated_prob = self._acoustic_fallback_inference(pcm_bytes)

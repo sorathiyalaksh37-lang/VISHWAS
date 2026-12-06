@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     enable_voice_layer: bool = True
     voice_min_duration_s: float = 3.0
     voice_min_snr_db: float = 5.0
+    
+    # Voice anti-spoof model selection (Phase 2)
+    voice_model: str = "aasist"           # "aasist" | "rawnet2" | "wav2vec2"
+    aasist_model_path: str = "pretrained_models/AASIST-L.pth"
+    rawnet2_model_path: str = "pretrained_models/RawNet2.pth"
+    voice_model_device: str = "cpu"       # "cpu" | "cuda"
+    voice_model_temperature: float = 1.5  # Temperature scaling for calibration
+    
+    # Voice scoring thresholds
+    voice_threshold_high: float = 0.80    # High confidence synthetic (10 points)
+    voice_threshold_medium: float = 0.60  # Medium confidence (5 points)
 
     # Tier 2 — Agentic AI (Phase 3)
     tier2_enabled: bool = False
