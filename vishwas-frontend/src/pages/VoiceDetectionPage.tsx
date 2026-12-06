@@ -105,12 +105,19 @@ export function VoiceDetectionPage() {
 
   // Animation loop for waveform
   useEffect(() => {
-    function animate() {
-      drawWaveform()
+    let lastFrameTime = 0
+    const targetFPS = 30
+    const frameDuration = 1000 / targetFPS
+    
+    function animate(timestamp: number) {
+      if (timestamp - lastFrameTime >= frameDuration) {
+        drawWaveform()
+        lastFrameTime = timestamp
+      }
       animationFrameRef.current = requestAnimationFrame(animate)
     }
 
-    animate()
+    animationFrameRef.current = requestAnimationFrame(animate)
 
     return () => {
       if (animationFrameRef.current) {
@@ -349,21 +356,34 @@ export function VoiceDetectionPage() {
     try {
       console.log('[Video] Starting video recording with waveform...')
       
-      // Create canvas for waveform visualization
+      // Create canvas for waveform visualization (lazy creation)
       const videoCanvas = document.createElement('canvas')
       videoCanvas.width = 1280
       videoCanvas.height = 720
       videoCanvasRef.current = videoCanvas
       
-      const ctx = videoCanvas.getContext('2d')
+      const ctx = videoCanvas.getContext('2d', { 
+        alpha: false,  // Disable alpha for better performance
+        desynchronized: true  // Allow async rendering
+      })
       if (!ctx) throw new Error('Failed to get canvas context')
       
       recordingStartTimeRef.current = Date.now()
       
-      // Draw waveform animation on canvas
       let animationId: number
-      const drawVideoFrame = () => {
-        // Background
+      let lastFrameTime = 0
+      const targetFPS = 30
+      const frameDuration = 1000 / targetFPS
+      
+      // Optimized draw function with frame rate limiting
+      const drawVideoFrame = (timestamp: number) => {
+        if (timestamp - lastFrameTime < frameDuration) {
+          animationId = requestAnimationFrame(drawVideoFrame)
+          return
+        }
+        lastFrameTime = timestamp
+        
+        // Background (cached)
         ctx.fillStyle = '#0f172a'
         ctx.fillRect(0, 0, videoCanvas.width, videoCanvas.height)
         
@@ -426,7 +446,8 @@ export function VoiceDetectionPage() {
         }
       }
       
-      drawVideoFrame()
+      // Start animation with timestamp
+      animationId = requestAnimationFrame(drawVideoFrame)
       
       // Capture canvas stream
       const videoStream = videoCanvas.captureStream(30) // 30 FPS
