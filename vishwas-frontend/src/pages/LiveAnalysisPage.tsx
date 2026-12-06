@@ -33,6 +33,7 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [isActive, setIsActive] = useState(false)
   const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'disconnected'>('idle')
+  const [connectionError, setConnectionError] = useState<string | null>(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
 
   // Real-Time Analytics State
@@ -107,6 +108,7 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   // Start Session
   async function handleStartSession() {
     setConnectionStatus('connecting')
+    setConnectionError(null) // Clear any previous errors
     try {
       const res = await apiClient.startLiveSession({
         mode,
@@ -117,7 +119,7 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
       })
 
       if (!res) {
-        alert('Failed to initialize live session. Check backend connection.')
+        setConnectionError('Failed to initialize live session. Please check your backend connection and try again.')
         setConnectionStatus('idle')
         return
       }
@@ -545,11 +547,22 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
               <button
                 onClick={handleStartSession}
                 disabled={connectionStatus === 'connecting'}
-                className="w-full py-3.5 rounded-xl font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-600/20 transition-all flex items-center justify-center gap-2"
+                className="w-full py-3.5 rounded-xl font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-600/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <PhoneCall className="w-5 h-5" />
                 {connectionStatus === 'connecting' ? 'Initializing Live Channel...' : 'Start Live Detection Session'}
               </button>
+
+              {/* Connection Error Display */}
+              {connectionError && (
+                <div className="flex items-start gap-3 text-sm text-red-400 bg-red-500/10 border border-red-500/20 px-4 py-3 rounded-lg">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-medium">Connection Failed</p>
+                    <p className="text-xs text-red-300/80 mt-1">{connectionError}</p>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

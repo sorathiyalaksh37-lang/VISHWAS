@@ -629,16 +629,36 @@ class APIClient {
    */
   async startLiveSession(req: LiveSessionStartRequest): Promise<LiveSessionStartResponse | null> {
     try {
+      const authHeaders = this.getAuthHeaders()
+      console.log('[API] Starting live session with mode:', req.mode)
+      console.log('[API] Auth headers present:', !!authHeaders['Authorization'])
+      
       const response = await fetch(`${this.baseURL}/live/sessions`, {
         method: 'POST',
-        headers: this.getAuthHeaders(),
+        headers: {
+          ...authHeaders,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify(req),
       })
+      
+      console.log('[API] Live session response status:', response.status)
+      
       if (!response.ok) {
-        console.error(`Start live session failed: ${response.status}`)
+        const errorData = await response.json().catch(() => ({ detail: 'Failed to start live session' }))
+        console.error(`Start live session failed: ${response.status}`, errorData)
+        
+        // Show more helpful error message
+        if (response.status === 401 || response.status === 403) {
+          console.error('Authentication error - token may be invalid or missing')
+        }
+        
         return null
       }
-      return await response.json()
+      
+      const data = await response.json()
+      console.log('[API] Live session created:', data.session_id)
+      return data
     } catch (error) {
       console.error('Start live session error:', error)
       return null
@@ -669,7 +689,10 @@ class APIClient {
     try {
       const response = await fetch(`${this.baseURL}/live/sessions/${sessionId}/message`, {
         method: 'POST',
-        headers: this.getAuthHeaders(),
+        headers: {
+          ...this.getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify(req),
       })
       if (!response.ok) return null
