@@ -55,6 +55,10 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   // Transcript state
   const [segments, setSegments] = useState<LiveTranscriptSegment[]>([])
   const [provisionalText, setProvisionalText] = useState<string | null>(null)
+  
+  // Voice Activity Detection
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [silenceDuration, setSilenceDuration] = useState(0)
 
   // Non-audio manual message input
   const [manualText, setManualText] = useState('')
@@ -68,6 +72,8 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null)
   const audioChunkSeqRef = useRef<number>(0)
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
+  const lastSpeechTimeRef = useRef<number>(Date.now())
+  const silenceCheckIntervalRef = useRef<number | null>(null)
 
   // Auto scroll transcript
   useEffect(() => {
@@ -78,11 +84,29 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   useEffect(() => {
     if (isActive) {
       timerRef.current = setInterval(() => setElapsedSeconds(s => s + 1), 1000)
+      
+      // Silence detection interval
+      silenceCheckIntervalRef.current = window.setInterval(() => {
+        const silentFor = Date.now() - lastSpeechTimeRef.current
+        setSilenceDuration(Math.floor(silentFor / 1000))
+        
+        if (silentFor > 2000) { // 2 seconds of silence
+          setIsSpeaking(false)
+        }
+      }, 500) // Check twice per second
     } else {
       if (timerRef.current) clearInterval(timerRef.current)
+      if (silenceCheckIntervalRef.current) {
+        clearInterval(silenceCheckIntervalRef.current)
+        silenceCheckIntervalRef.current = null
+      }
     }
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
+      if (silenceCheckIntervalRef.current) {
+        clearInterval(silenceCheckIntervalRef.current)
+        silenceCheckIntervalRef.current = null
+      }
     }
   }, [isActive])
 
@@ -249,6 +273,21 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
 
         const inputData = e.inputBuffer.getChannelData(0)
         
+        // Voice Activity Detection (VAD)
+        let energy = 0
+        for (let i = 0; i < inputData.length; i++) {
+          energy += inputData[i] * inputData[i]
+        }
+        const rmsEnergy = Math.sqrt(energy / inputData.length)
+        const VOICE_THRESHOLD = 0.01
+        const hasVoice = rmsEnergy > VOICE_THRESHOLD
+        
+        if (hasVoice) {
+          setIsSpeaking(true)
+          lastSpeechTimeRef.current = Date.now()
+          setSilenceDuration(0)
+        }
+        
         // Resample if needed (most browsers use 48kHz, we need 16kHz)
         const targetRate = 16000
         const sourceRate = audioCtx.sampleRate
@@ -381,6 +420,15 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   async function handleStopSession() {
     if (!sessionId) return
     stopAudioCapture()
+    
+    // Reset voice activity states
+    setIsSpeaking(false)
+    setSilenceDuration(0)
+    if (silenceCheckIntervalRef.current) {
+      clearInterval(silenceCheckIntervalRef.current)
+      silenceCheckIntervalRef.current = null
+    }
+    
     if (wsRef.current) {
       try {
         wsRef.current.send(JSON.stringify({ type: 'stop' }))
@@ -406,6 +454,15 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
   async function handleCancelSession() {
     if (!sessionId) return
     stopAudioCapture()
+    
+    // Reset voice activity states
+    setIsSpeaking(false)
+    setSilenceDuration(0)
+    if (silenceCheckIntervalRef.current) {
+      clearInterval(silenceCheckIntervalRef.current)
+      silenceCheckIntervalRef.current = null
+    }
+    
     if (wsRef.current) {
       try {
         wsRef.current.send(JSON.stringify({ type: 'cancel' }))
@@ -828,6 +885,31 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
                   {segments.length} segment(s)
                 </span>
               </div>
+
+              {/* Voice Activity Indicator */}
+              {isActive && mode === 'webrtc' && (
+                <div 
+                  className="mb-3 p-2 rounded-lg flex items-center gap-2 text-xs font-medium transition-all"
+                  style={{
+                    backgroundColor: isSpeaking ? 'rgba(16, 185, 129, 0.1)' : 'rgba(100, 116, 139, 0.1)',
+                    borderLeft: isSpeaking ? '3px solid #10b981' : '3px solid #64748b',
+                  }}
+                >
+                  <div 
+                    style={{
+                      width: '8px',
+                      height: '8px',
+                      borderRadius: '50%',
+                      backgroundColor: isSpeaking ? '#10b981' : '#64748b',
+                      animation: isSpeaking ? 'pulse 1.5s ease-in-out infinite' : 'none',
+                    }}
+                  />
+                  <span style={{ color: isSpeaking ? '#10b981' : '#94a3b8' }}>
+                    {isSpeaking ? '🎤 Voice Detected' : '🔇 No Speech'}
+                    {!isSpeaking && silenceDuration > 0 && ` • ${silenceDuration}s silent`}
+                  </span>
+                </div>
+              )}
 
               {/* Scrollable transcript area */}
               <div className="flex-1 overflow-y-auto space-y-3 pr-2 scrollbar-thin scrollbar-thumb-slate-700">

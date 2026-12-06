@@ -25,6 +25,8 @@ export function VoiceDetectionPage() {
   const [chunksProcessed, setChunksProcessed] = useState(0)
   const [errorMsg, setErrorMsg] = useState('')
   const [waveformData, setWaveformData] = useState<Float32Array>(new Float32Array(SAMPLE_RATE))
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const [silenceDuration, setSilenceDuration] = useState(0)
 
   const audioContextRef = useRef<AudioContext | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
@@ -34,6 +36,8 @@ export function VoiceDetectionPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const animationFrameRef = useRef<number | null>(null)
   const keepAliveIntervalRef = useRef<number | null>(null)
+  const silenceCheckIntervalRef = useRef<number | null>(null)
+  const lastSpeechTimeRef = useRef<number>(Date.now())
 
   // Convert Float32 PCM to Int16
   function float32ToInt16(float32Array: Float32Array): Int16Array {
@@ -132,6 +136,16 @@ export function VoiceDetectionPage() {
           })
         }
       }, 1000) // Check every second
+      
+      // Silence detection interval
+      silenceCheckIntervalRef.current = window.setInterval(() => {
+        const silentFor = Date.now() - lastSpeechTimeRef.current
+        setSilenceDuration(Math.floor(silentFor / 1000))
+        
+        if (silentFor > 2000) { // 2 seconds of silence
+          setIsSpeaking(false)
+        }
+      }, 500) // Check twice per second
     }
 
     return () => {
@@ -140,11 +154,32 @@ export function VoiceDetectionPage() {
         clearInterval(keepAliveIntervalRef.current)
         keepAliveIntervalRef.current = null
       }
+      if (silenceCheckIntervalRef.current) {
+        clearInterval(silenceCheckIntervalRef.current)
+        silenceCheckIntervalRef.current = null
+      }
     }
   }, [recording])
 
   // Audio processing callback
   async function processAudio(audioData: Float32Array) {
+    // Calculate audio energy for Voice Activity Detection (VAD)
+    let energy = 0
+    for (let i = 0; i < audioData.length; i++) {
+      energy += audioData[i] * audioData[i]
+    }
+    const rmsEnergy = Math.sqrt(energy / audioData.length)
+    
+    // Voice Activity Detection threshold
+    const VOICE_THRESHOLD = 0.01 // Adjust based on microphone sensitivity
+    const hasVoice = rmsEnergy > VOICE_THRESHOLD
+    
+    if (hasVoice) {
+      setIsSpeaking(true)
+      lastSpeechTimeRef.current = Date.now()
+      setSilenceDuration(0)
+    }
+
     // Update waveform data for visualization
     setWaveformData(new Float32Array(audioData))
 
@@ -294,11 +329,19 @@ export function VoiceDetectionPage() {
     console.log('[VoiceDetection] 🛑 Stopping recording...')
     setRecording(false)
     setStatus('idle')
+    setIsSpeaking(false)
+    setSilenceDuration(0)
 
     // Clear keep-alive interval
     if (keepAliveIntervalRef.current) {
       clearInterval(keepAliveIntervalRef.current)
       keepAliveIntervalRef.current = null
+    }
+    
+    // Clear silence check interval
+    if (silenceCheckIntervalRef.current) {
+      clearInterval(silenceCheckIntervalRef.current)
+      silenceCheckIntervalRef.current = null
     }
 
     // Reset buffer position to prevent stale buffer state on restart
@@ -516,6 +559,36 @@ export function VoiceDetectionPage() {
                 <div className="analysis-status__text">
                   <strong>Recording Active</strong>
                   <span> • Continues in background even if you switch tabs</span>
+                </div>
+              </div>
+            )}
+            
+            {/* Voice Activity Indicator */}
+            {recording && (
+              <div 
+                className="analysis-status" 
+                style={{
+                  backgroundColor: isSpeaking ? 'rgba(16, 185, 129, 0.1)' : 'rgba(100, 116, 139, 0.1)',
+                  borderColor: isSpeaking ? 'rgba(16, 185, 129, 0.3)' : 'rgba(100, 116, 139, 0.3)',
+                  transition: 'all 0.3s ease',
+                }}
+                role="status"
+              >
+                <div 
+                  style={{
+                    width: '12px',
+                    height: '12px',
+                    borderRadius: '50%',
+                    backgroundColor: isSpeaking ? '#10b981' : '#64748b',
+                    animation: isSpeaking ? 'pulse 1.5s ease-in-out infinite' : 'none',
+                    marginRight: '8px',
+                  }}
+                />
+                <div className="analysis-status__text">
+                  <strong>{isSpeaking ? '🎤 Voice Detected' : '🔇 No Speech Detected'}</strong>
+                  {!isSpeaking && silenceDuration > 0 && (
+                    <span> • Silent for {silenceDuration}s</span>
+                  )}
                 </div>
               </div>
             )}
