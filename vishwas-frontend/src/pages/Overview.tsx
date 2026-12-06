@@ -8,8 +8,6 @@ import {
   PhoneCallIcon,
   ShieldCheckIcon,
   UsersIcon,
-  WifiIcon,
-  WifiOffIcon,
 } from 'lucide-react'
 import { SummaryCard } from '../components/overview/SummaryCard'
 import { TrustGraphPreview } from '../components/overview/TrustGraphPreview'
@@ -114,27 +112,6 @@ export function Overview({ onNavigate }: OverviewProps) {
         <p className="overview-page__subtitle">
           Monitor call security, explore trust relationships, and manage verification status.
         </p>
-      </div>
-
-      {/* Backend connection indicator */}
-      <div
-        className={`backend-indicator ${
-          backendOnline === null
-            ? ''
-            : backendOnline
-            ? 'backend-indicator--ok'
-            : 'backend-indicator--error'
-        }`}
-        role="status"
-        aria-live="polite"
-      >
-        {backendOnline === null ? (
-          <><ClockIcon size={13} aria-hidden="true" /> <span>Checking backend...</span></>
-        ) : backendOnline ? (
-          <><WifiIcon size={13} aria-hidden="true" /> <span>Backend connected</span></>
-        ) : (
-          <><WifiOffIcon size={13} aria-hidden="true" /> <span>Backend unreachable — showing cached data</span></>
-        )}
       </div>
 
       {/* ── A. Summary cards ─────────────────────────────────────── */}

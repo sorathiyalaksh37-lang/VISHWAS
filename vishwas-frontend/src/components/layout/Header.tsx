@@ -38,7 +38,7 @@ export function Header({ title, subtitle, onMobileMenuOpen }: HeaderProps) {
           <WifiOffIcon size={14} aria-hidden="true" className="topbar__status-icon" />
         )}
         <span className="topbar__status-label">
-          {isChecking ? 'Checking...' : isConnected ? 'Connected' : 'Not connected'}
+          {isChecking ? 'Checking...' : isConnected ? 'Backend connected' : 'Not connected'}
         </span>
       </div>
     </header>

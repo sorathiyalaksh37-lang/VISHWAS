@@ -1,15 +1,10 @@
 import { useEffect, useState } from 'react'
 import {
-  CheckCircleIcon,
   DatabaseIcon,
   LayoutIcon,
-  LoaderIcon,
-  MonitorIcon,
   RotateCcwIcon,
   Settings2Icon,
-  WifiOffIcon,
 } from 'lucide-react'
-import { apiClient, type HealthResponse } from '../services/api'
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Preferences stored in localStorage
@@ -49,13 +44,10 @@ function savePrefs(prefs: UIPrefs) {
  *
  * Sections:
  *  1. Privacy and Data Handling — honest, factual statements only
- *  2. Connection Status       — static "not connected"; no fake health checks
- *  3. Interface Preferences   — compact-layout toggle, reset; persisted in localStorage
+ *  2. Interface Preferences   — compact-layout toggle, reset; persisted in localStorage
  */
 export function PrivacySettings() {
   const [prefs, setPrefs] = useState<UIPrefs>(loadPrefs)
-  const [connectionStatus, setConnectionStatus] = useState<'idle' | 'checking' | 'connected' | 'failed'>('idle')
-  const [backendInfo, setBackendInfo] = useState<HealthResponse | null>(null)
 
   // Persist whenever prefs change
   useEffect(() => {
@@ -72,25 +64,6 @@ export function PrivacySettings() {
     savePrefs(defaults)
   }
 
-  async function handleCheckConnection() {
-    setConnectionStatus('checking')
-    setBackendInfo(null)
-
-    try {
-      const health = await apiClient.checkHealth()
-      
-      if (health) {
-        setConnectionStatus('connected')
-        setBackendInfo(health)
-      } else {
-        setConnectionStatus('failed')
-      }
-    } catch (error) {
-      console.error('Connection check failed:', error)
-      setConnectionStatus('failed')
-    }
-  }
-
   return (
     <div className="page-content">
       {/* Page heading */}
@@ -101,7 +74,7 @@ export function PrivacySettings() {
         <div>
           <h1 className="page-heading__title">Privacy &amp; Settings</h1>
           <p className="page-heading__subtitle">
-            Manage data handling policies, connection status, and interface preferences.
+            Manage data handling policies and interface preferences.
           </p>
         </div>
       </div>
@@ -156,63 +129,7 @@ export function PrivacySettings() {
         </div>
       </section>
 
-      {/* ── Section 2: Connection Status ─────────────────────────────────── */}
-      <section className="settings-section" aria-labelledby="connection-heading">
-        <div className="settings-section__header">
-          <div className="settings-section__icon" aria-hidden="true">
-            <MonitorIcon size={16} strokeWidth={1.75} />
-          </div>
-          <h2 id="connection-heading" className="settings-section__title">
-            Connection Status
-          </h2>
-        </div>
-
-        <div className="settings-section__body">
-          <div className="connection-row">
-            <div className="connection-status">
-              <WifiOffIcon size={14} aria-hidden="true" className="connection-status__icon" />
-              <span className="connection-status__label">Backend not connected</span>
-            </div>
-
-            <button
-              className="btn-ghost btn-ghost--sm"
-              onClick={handleCheckConnection}
-              aria-label="Check backend connection"
-            >
-              Check Connection
-            </button>
-          </div>
-
-          {connectionStatus === 'checking' && (
-            <div className="connection-notice connection-notice--checking" role="status" aria-live="polite">
-              <LoaderIcon size={14} className="analysis-status__spinner" aria-hidden="true" />
-              <span>Checking backend connection...</span>
-            </div>
-          )}
-
-          {connectionStatus === 'connected' && backendInfo && (
-            <div className="connection-notice connection-notice--success" role="status" aria-live="polite">
-              <CheckCircleIcon size={14} aria-hidden="true" />
-              <div>
-                <strong>Backend connected</strong>
-                <span> • {backendInfo.service} v{backendInfo.version}</span>
-              </div>
-            </div>
-          )}
-
-          {connectionStatus === 'failed' && (
-            <div className="connection-notice connection-notice--error" role="alert" aria-live="assertive">
-              <WifiOffIcon size={14} aria-hidden="true" />
-              <div>
-                <strong>Connection failed</strong>
-                <span> • Make sure the backend is running on port 8000</span>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ── Section 3: Interface Preferences ─────────────────────────────── */}
+      {/* ── Section 2: Interface Preferences ─────────────────────────────── */}
       <section className="settings-section" aria-labelledby="prefs-heading">
         <div className="settings-section__header">
           <div className="settings-section__icon" aria-hidden="true">

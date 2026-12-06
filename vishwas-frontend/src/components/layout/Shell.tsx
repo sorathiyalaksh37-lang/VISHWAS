@@ -34,7 +34,7 @@ const PAGE_META: Record<NavItem, { title: string; subtitle: string }> = {
   },
   settings: {
     title: 'Privacy & Settings',
-    subtitle: 'Manage data handling policies, connection status, and interface preferences.',
+    subtitle: 'Manage data handling policies and interface preferences.',
   },
 }
 
