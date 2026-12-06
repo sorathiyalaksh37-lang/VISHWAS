@@ -7,7 +7,7 @@ export function useBackendStatus() {
 
   useEffect(() => {
     let mounted = true
-    let intervalId: NodeJS.Timeout
+    let intervalId: number
 
     async function checkHealth() {
       try {
@@ -28,11 +28,11 @@ export function useBackendStatus() {
     checkHealth()
 
     // Then check every 30 seconds
-    intervalId = setInterval(checkHealth, 30000)
+    intervalId = window.setInterval(checkHealth, 30000)
 
     return () => {
       mounted = false
-      clearInterval(intervalId)
+      if (intervalId) clearInterval(intervalId)
     }
   }, [])
 

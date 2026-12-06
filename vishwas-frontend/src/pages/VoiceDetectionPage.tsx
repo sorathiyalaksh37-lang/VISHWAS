@@ -31,7 +31,6 @@ export function VoiceDetectionPage() {
   // Video recording state
   const [isRecordingVideo, setIsRecordingVideo] = useState(false)
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null)
-  const [recordedAudioBlob, setRecordedAudioBlob] = useState<Blob | null>(null)
   const [isProcessingVideo, setIsProcessingVideo] = useState(false)
   const [analysisCallId, setAnalysisCallId] = useState<string | null>(null)
 
@@ -266,7 +265,6 @@ export function VoiceDetectionPage() {
       setChunksProcessed(0)
       bufferPositionRef.current = 0
       setRecordedVideoUrl(null)
-      setRecordedAudioBlob(null)
       setAnalysisCallId(null)
 
       // Start streaming session on backend
@@ -487,7 +485,6 @@ export function VoiceDetectionPage() {
         
         // Extract audio for analysis
         const audioBlob = new Blob(recordedChunksRef.current, { type: 'audio/webm' })
-        setRecordedAudioBlob(audioBlob)
         
         console.log('[Video] ✓ Video ready:', videoBlob.size, 'bytes')
         console.log('[Video] ✓ Extracting audio for analysis...')

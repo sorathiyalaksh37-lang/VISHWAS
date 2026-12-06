@@ -38,7 +38,7 @@ const MockTwilioSimulator: React.FC = () => {
   const [voiceCloneAlert, setVoiceCloneAlert] = useState<any>(null);
   
   const wsRef = useRef<WebSocket | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
     fetchScenarios();
@@ -534,9 +534,9 @@ const MockTwilioSimulator: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     {simulation.finalRisk === 'LOW' ? (
-                      <CheckCircle size={24} style={{ color: getRiskColor(simulation.finalRisk) }} />
+                      <CheckCircle size={24} style={{ color: getRiskColor(simulation.finalRisk || 'LOW') }} />
                     ) : (
-                      <AlertCircle size={24} style={{ color: getRiskColor(simulation.finalRisk) }} />
+                      <AlertCircle size={24} style={{ color: getRiskColor(simulation.finalRisk || 'LOW') }} />
                     )}
                     <div>
                       <h3 style={{ 
