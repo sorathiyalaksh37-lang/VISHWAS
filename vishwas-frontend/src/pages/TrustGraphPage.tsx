@@ -122,13 +122,13 @@ function TrustGraphCanvas({
       ctx.moveTo(cx, cy)
       ctx.lineTo(n.x, n.y)
       ctx.strokeStyle = n.trust_level === 'low'
-        ? 'rgba(239,68,68,0.3)'
+        ? 'rgba(239,68,68,0.5)'
         : n.trust_level === 'medium'
-        ? 'rgba(245,158,11,0.2)'
+        ? 'rgba(245,158,11,0.4)'
         : n.enrolled
-        ? 'rgba(16,185,129,0.25)'
-        : 'rgba(156,163,175,0.15)'
-      ctx.lineWidth = n.trust_level === 'low' ? 2 : n.enrolled ? 1.5 : 1
+        ? 'rgba(16,185,129,0.4)'
+        : 'rgba(156,163,175,0.25)'
+      ctx.lineWidth = n.trust_level === 'low' ? 2.5 : n.enrolled ? 2 : 1.5
       ctx.setLineDash(n.trust_level === 'low' ? [6, 3] : n.enrolled ? [] : [4, 4])
       ctx.stroke()
       ctx.setLineDash([])
@@ -136,14 +136,22 @@ function TrustGraphCanvas({
 
     // Draw center "You" node
     ctx.beginPath()
-    ctx.arc(cx, cy, 22, 0, Math.PI * 2)
+    ctx.arc(cx, cy, 26, 0, Math.PI * 2)
     ctx.fillStyle = '#10b981'
     ctx.fill()
-    ctx.strokeStyle = 'rgba(16,185,129,0.4)'
-    ctx.lineWidth = 3
+    ctx.strokeStyle = '#16a34a'
+    ctx.lineWidth = 2
     ctx.stroke()
+    
+    // Outer glow ring
+    ctx.beginPath()
+    ctx.arc(cx, cy, 32, 0, Math.PI * 2)
+    ctx.strokeStyle = 'rgba(16,185,129,0.3)'
+    ctx.lineWidth = 2
+    ctx.stroke()
+    
     ctx.fillStyle = '#fff'
-    ctx.font = 'bold 11px Inter, sans-serif'
+    ctx.font = 'bold 12px Inter, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText('YOU', cx, cy)
@@ -152,70 +160,77 @@ function TrustGraphCanvas({
     nodesRef.current.forEach(n => {
       const isSelected = n.id === selected
       const color = trustColor(n.trust_level)
-      const r = isSelected ? 20 : 16
+      const r = isSelected ? 24 : 20
 
       // Glow for selected
       if (isSelected) {
         ctx.beginPath()
-        ctx.arc(n.x, n.y, r + 8, 0, Math.PI * 2)
-        ctx.fillStyle = `${color}22`
+        ctx.arc(n.x, n.y, r + 10, 0, Math.PI * 2)
+        ctx.fillStyle = `${color}30`
         ctx.fill()
       }
 
+      // Node background with gradient
+      const gradient = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r)
+      gradient.addColorStop(0, '#1e293b')
+      gradient.addColorStop(1, '#0f172a')
+      
       ctx.beginPath()
       ctx.arc(n.x, n.y, r, 0, Math.PI * 2)
-      ctx.fillStyle = '#111827'
+      ctx.fillStyle = gradient
       ctx.fill()
+      
+      // Node border
       ctx.strokeStyle = color
-      ctx.lineWidth = isSelected ? 2.5 : 1.5
+      ctx.lineWidth = isSelected ? 3 : 2
       ctx.stroke()
 
       // Initials
       const initials = n.label.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
       ctx.fillStyle = color
-      ctx.font = `${isSelected ? 'bold' : '600'} ${isSelected ? 11 : 10}px Inter, sans-serif`
+      ctx.font = `${isSelected ? 'bold' : '600'} ${isSelected ? 13 : 11}px Inter, sans-serif`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(initials, n.x, n.y)
 
       // Label below
-      ctx.fillStyle = isSelected ? '#f9fafb' : '#9ca3af'
-      ctx.font = `${isSelected ? '600' : '400'} 10px Inter, sans-serif`
-      ctx.fillText(n.label.split(' ')[0], n.x, n.y + r + 11)
+      ctx.fillStyle = isSelected ? '#f9fafb' : '#cbd5e1'
+      ctx.font = `${isSelected ? '600' : '500'} 11px Inter, sans-serif`
+      ctx.fillText(n.label.split(' ')[0], n.x, n.y + r + 14)
 
-      // Status dot (top-right corner of node)
+      // Status indicator (top-right corner of node)
       if (n.trust_level === 'low') {
         // Red warning dot for flagged contacts
         ctx.beginPath()
-        ctx.arc(n.x + r - 3, n.y - r + 3, 5, 0, Math.PI * 2)
+        ctx.arc(n.x + r - 5, n.y - r + 5, 6, 0, Math.PI * 2)
         ctx.fillStyle = '#ef4444'
         ctx.fill()
-        ctx.strokeStyle = '#111827'
-        ctx.lineWidth = 1.5
+        ctx.strokeStyle = '#0f172a'
+        ctx.lineWidth = 2
         ctx.stroke()
         // Exclamation mark
         ctx.fillStyle = '#fff'
-        ctx.font = 'bold 7px Inter, sans-serif'
+        ctx.font = 'bold 8px Inter, sans-serif'
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText('!', n.x + r - 3, n.y - r + 3)
+        ctx.fillText('!', n.x + r - 5, n.y - r + 5)
       } else if (n.enrolled) {
         // Green check dot for enrolled contacts
         ctx.beginPath()
-        ctx.arc(n.x + r - 3, n.y - r + 3, 4, 0, Math.PI * 2)
+        ctx.arc(n.x + r - 5, n.y - r + 5, 5, 0, Math.PI * 2)
         ctx.fillStyle = '#10b981'
         ctx.fill()
-        ctx.strokeStyle = '#111827'
-        ctx.lineWidth = 1.5
+        ctx.strokeStyle = '#0f172a'
+        ctx.lineWidth = 2
         ctx.stroke()
       } else if (n.trust_level === 'medium') {
         // Orange warning dot for suspicious
         ctx.beginPath()
-        ctx.arc(n.x + r - 3, n.y - r + 3, 4, 0, Math.PI * 2)
+        ctx.arc(n.x + r - 5, n.y - r + 5, 5, 0, Math.PI * 2)
         ctx.fillStyle = '#f59e0b'
         ctx.fill()
-        ctx.strokeStyle = '#111827'
-        ctx.lineWidth = 1.5
+        ctx.strokeStyle = '#0f172a'
+        ctx.lineWidth = 2
         ctx.stroke()
       }
     })
@@ -510,7 +525,7 @@ export function TrustGraphPage() {
 
   // Update graph nodes when contacts change
   useEffect(() => {
-    setNodes(layoutNodes(contacts, 520, 380))
+    setNodes(layoutNodes(contacts, 620, 480))
   }, [contacts])
 
   const selectedContact = contacts.find(c => c.contact_id === selected)
@@ -571,12 +586,13 @@ export function TrustGraphPage() {
 
         {/* ── Graph Canvas ─────────────────────────────────────── */}
         <div style={{
-          background: 'var(--color-panel)',
+          background: 'linear-gradient(135deg, #1a2332 0%, #111827 100%)',
           border: '1px solid var(--color-border)',
           borderRadius: 12,
           overflow: 'hidden',
-          height: 380,
+          height: 480,
           position: 'relative',
+          boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.3)',
         }}>
           {loading ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--color-text-muted)' }}>
@@ -607,21 +623,23 @@ export function TrustGraphPage() {
           {/* Legend */}
           {contacts.length > 0 && (
             <div style={{
-              position: 'absolute', bottom: 12, left: 12,
-              display: 'flex', gap: 12, background: 'rgba(17,24,39,0.8)',
-              backdropFilter: 'blur(4px)', borderRadius: 8,
-              padding: '6px 10px', fontSize: '0.75rem', color: 'var(--color-text-muted)',
+              position: 'absolute', bottom: 16, left: 16,
+              display: 'flex', gap: 16, background: 'rgba(15,23,42,0.85)',
+              backdropFilter: 'blur(8px)', borderRadius: 10,
+              padding: '8px 14px', fontSize: '0.8125rem', color: '#cbd5e1',
+              border: '1px solid rgba(255,255,255,0.1)',
+              boxShadow: '0 4px 6px rgba(0,0,0,0.3)',
             }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#10b981', display: 'inline-block', border: '2px solid #0f172a' }} />
                 High Trust
               </span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f59e0b', display: 'inline-block' }} />
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#f59e0b', display: 'inline-block', border: '2px solid #0f172a' }} />
                 Suspicious
               </span>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444', display: 'inline-block' }} />
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#ef4444', display: 'inline-block', border: '2px solid #0f172a' }} />
                 Flagged
               </span>
             </div>
