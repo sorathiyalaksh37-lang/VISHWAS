@@ -521,7 +521,20 @@ class RealAnalysisService:
             if not recommended_actions:
                 recommended_actions = self._get_default_actions(risk_level)
 
-            # ── Step 7: Persist to DB ─────────────────────────────────────────
+            # ── Step 7: Mask PII & Persist to DB ──────────────────────────────
+            from app.services.privacy_service import get_privacy_service
+
+            privacy_service = get_privacy_service()
+            masked_transcript, masked_findings, masked_reasons, _ = (
+                privacy_service.mask_and_record_for_storage(
+                    db=db,
+                    call_id=call_id,
+                    transcript_dict=transcript_dict,
+                    agent_findings=agent_findings,
+                    reasons=reasons,
+                )
+            )
+
             report = (
                 db.query(AnalysisReport)
                 .filter(AnalysisReport.call_id == call_id)
@@ -531,11 +544,11 @@ class RealAnalysisService:
                 report = AnalysisReport(call_id=call_id)
                 db.add(report)
 
-            report.transcript_json = json.dumps(transcript_dict, ensure_ascii=False)
-            report.agent_findings_json = json.dumps(agent_findings, ensure_ascii=False)
+            report.transcript_json = json.dumps(masked_transcript, ensure_ascii=False)
+            report.agent_findings_json = json.dumps(masked_findings, ensure_ascii=False)
             report.risk_level = risk_level
             report.risk_score = risk_score
-            report.reasons_json = json.dumps(reasons, ensure_ascii=False)
+            report.reasons_json = json.dumps(masked_reasons, ensure_ascii=False)
             report.recommended_actions_json = json.dumps(
                 recommended_actions, ensure_ascii=False
             )

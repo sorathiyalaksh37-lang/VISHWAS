@@ -648,14 +648,27 @@ class LiveSessionManager:
                     "recommended_steps": session.recommended_actions,
                 }
 
+                from app.services.privacy_service import get_privacy_service
+
+                privacy_service = get_privacy_service()
+                masked_transcript, _, masked_reasons, _ = (
+                    privacy_service.mask_and_record_for_storage(
+                        db=db,
+                        call_id=session.session_id,
+                        transcript_dict=transcript_dict,
+                        agent_findings=[],
+                        reasons=session.reasons,
+                    )
+                )
+
                 report = AnalysisReport(
                     call_id=session.session_id,
-                    transcript_json=json.dumps(transcript_dict),
+                    transcript_json=json.dumps(masked_transcript),
                     voice_json=json.dumps(voice_dict),
                     agent_findings_json="[]",
                     risk_level=session.current_level,
                     risk_score=float(session.current_score),
-                    reasons_json=json.dumps(session.reasons),
+                    reasons_json=json.dumps(masked_reasons),
                     recommended_actions_json=json.dumps(session.recommended_actions),
                     warnings_json=json.dumps(session.warnings),
                     analysis_mode=session.mode,

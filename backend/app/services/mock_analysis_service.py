@@ -342,15 +342,29 @@ class MockAnalysisService:
                 "Do not rely on this analysis for actual fraud prevention"
             ]
             
+            # Mask PII before saving transcript/findings/reasons into SQLite
+            from app.services.privacy_service import get_privacy_service
+
+            privacy_service = get_privacy_service()
+            masked_transcript, masked_findings, masked_reasons, _ = (
+                privacy_service.mask_and_record_for_storage(
+                    db=db,
+                    call_id=call_id,
+                    transcript_dict=transcript_data,
+                    agent_findings=scenario["agent_findings"],
+                    reasons=scenario["reasons"],
+                )
+            )
+
             # Create analysis report
             report = AnalysisReport(
                 call_id=call_id,
-                transcript_json=json.dumps(transcript_data),
+                transcript_json=json.dumps(masked_transcript),
                 voice_json=json.dumps(scenario.get("voice_data")),
-                agent_findings_json=json.dumps(scenario["agent_findings"]),
+                agent_findings_json=json.dumps(masked_findings),
                 risk_level=scenario["risk_level"],
                 risk_score=scenario.get("risk_score"),
-                reasons_json=json.dumps(scenario["reasons"]),
+                reasons_json=json.dumps(masked_reasons),
                 recommended_actions_json=json.dumps(scenario["recommended_actions"]),
                 warnings_json=json.dumps(warnings),
                 analysis_mode=self.analysis_mode,

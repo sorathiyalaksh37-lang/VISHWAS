@@ -25,8 +25,9 @@ class CallRecord(Base):
     completed_at = Column(DateTime(timezone=True), nullable=True)
     error_message = Column(Text, nullable=True)
 
-    # Relationship
+    # Relationships
     report = relationship("AnalysisReport", back_populates="call", uselist=False, cascade="all, delete-orphan")
+    pii_masking_records = relationship("PIIMaskingRecord", back_populates="call", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<CallRecord(id={self.id}, owner_id={self.owner_id}, status={self.status})>"
@@ -92,3 +93,31 @@ class Contact(Base):
 
     def __repr__(self):
         return f"<Contact(id={self.id}, owner_id={self.owner_id}, name={self.name}, relation={self.relation})>"
+
+
+class PIIMaskingRecord(Base):
+    """
+    SQLite audit record of PII masking applied to a call before persistence.
+
+    Stores mask metadata (pii_type, masked_token, occurrence_count, source_field,
+    segment_index) without storing raw unmasked PII values on disk.
+    """
+
+    __tablename__ = "pii_masking_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    call_id = Column(String(36), ForeignKey("call_records.id", ondelete="CASCADE"), nullable=False, index=True)
+    pii_type = Column(String(32), nullable=False)       # e.g. phone, email, cvv, card, aadhaar, pan, account
+    masked_token = Column(String(32), nullable=False)   # e.g. [MASKED_PHONE]
+    occurrence_count = Column(Integer, nullable=False, default=1)
+    source_field = Column(String(32), nullable=False, default="transcript")  # transcript, agent_findings, reasons
+    segment_index = Column(Integer, nullable=True)      # transcript/finding index when applicable
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    call = relationship("CallRecord", back_populates="pii_masking_records")
+
+    def __repr__(self):
+        return (
+            f"<PIIMaskingRecord(call_id={self.call_id}, pii_type={self.pii_type}, "
+            f"masked_token={self.masked_token}, count={self.occurrence_count})>"
+        )

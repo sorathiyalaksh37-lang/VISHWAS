@@ -2,18 +2,15 @@
 Privacy Service for Phase 9: PII Protection and Data Sanitization
 
 This service provides centralized PII protection across the application:
-- Sanitizes transcripts before API responses
-- Masks PII in evidence quotes
+- Masks PII in transcripts, agent findings, and reasons BEFORE SQLite persistence
+- Stores non-sensitive PII masking audit records (type, token, counts) in SQLite
+- Sanitizes API responses at the presentation layer as defense-in-depth
 - Redacts sensitive data from logs
-- Provides separate raw/sanitized data access policies
-
-IMPORTANT: This does NOT alter stored data (database contains raw transcripts).
-Masking is applied at the presentation layer for privacy-safe responses.
 """
-import json
 import logging
-from typing import List, Dict, Optional, Any
-from app.extractors.pii_masker import get_pii_masker
+from typing import List, Dict, Optional, Any, Tuple
+from sqlalchemy.orm import Session
+from app.extractors.pii_masker import get_pii_masker, PII_PATTERNS
 
 logger = logging.getLogger(__name__)
 
@@ -62,13 +59,20 @@ class PrivacyService:
             sanitized_segment = segment.copy()
             
             # Mask PII in text field
-            if "text" in segment and segment["text"]:
-                masked_text, stats = self.pii_masker.mask_text(segment["text"], audit=False)
+            raw_text = segment.get("text")
+            if raw_text:
+                masked_text, stats = self.pii_masker.mask_text(raw_text, audit=False)
                 sanitized_segment["text"] = masked_text
+                if segment.get("words") and isinstance(segment["words"], list):
+                    sanitized_segment["words"] = self._mask_segment_words(
+                        segment["words"], raw_text
+                    )
                 
                 # Aggregate stats
                 for pii_type, count in stats.items():
                     total_stats[pii_type] = total_stats.get(pii_type, 0) + count
+            elif segment.get("words") and isinstance(segment["words"], list):
+                sanitized_segment["words"] = self._mask_segment_words(segment["words"], "")
             
             sanitized.append(sanitized_segment)
         
@@ -244,6 +248,161 @@ class PrivacyService:
         
         masked, _ = self.pii_masker.mask_text(error_msg, audit=False)
         return masked
+
+    def _mask_segment_words(
+        self,
+        words: List[Dict[str, Any]],
+        segment_text: str,
+    ) -> List[Dict[str, Any]]:
+        """Mask PII inside word-level ASR timestamps without storing raw matches."""
+        ephemeral_spans: List[Tuple[str, str]] = []
+        if segment_text:
+            for pii_type, (pattern, replacement) in self.pii_masker.compiled_patterns.items():
+                for match in pattern.finditer(segment_text):
+                    matched_val = match.group(0).strip().lower()
+                    if matched_val:
+                        ephemeral_spans.append((matched_val, replacement))
+
+        sanitized_words: List[Dict[str, Any]] = []
+        for entry in words:
+            if not isinstance(entry, dict):
+                sanitized_words.append(entry)
+                continue
+            item = entry.copy()
+            raw_word = str(item.get("word") or "")
+            masked_word, _ = self.pii_masker.mask_text(raw_word, audit=False)
+            stripped = masked_word.strip().lower()
+            if stripped and not stripped.startswith("[masked_") and ephemeral_spans:
+                # Catch multi-word PII sequences split across Whisper word tokens (e.g. split card/phone digits)
+                alnum_len = sum(ch.isalnum() for ch in stripped)
+                if alnum_len >= 3 and any(ch.isdigit() or "@" in stripped for ch in stripped):
+                    for matched_val, replacement in ephemeral_spans:
+                        if stripped in matched_val:
+                            leading_ws = raw_word[: len(raw_word) - len(raw_word.lstrip())]
+                            item["word"] = f"{leading_ws}{replacement}"
+                            break
+                    else:
+                        item["word"] = masked_word
+                else:
+                    item["word"] = masked_word
+            else:
+                item["word"] = masked_word
+            sanitized_words.append(item)
+        return sanitized_words
+
+    def mask_and_record_for_storage(
+        self,
+        db: Optional[Session],
+        call_id: str,
+        transcript_dict: Optional[Dict[str, Any]] = None,
+        agent_findings: Optional[List[Dict[str, Any]]] = None,
+        reasons: Optional[List[str]] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], List[str], List[Dict[str, Any]]]:
+        """
+        Mask PII in transcript, agent findings, and reasons BEFORE storing in SQLite,
+        and persist non-sensitive PIIMaskingRecord audit rows to SQLite.
+
+        Returns:
+            (masked_transcript_dict, masked_findings, masked_reasons, audit_entries)
+        """
+        audit_entries: List[Dict[str, Any]] = []
+
+        # 1. Mask transcript segments & words
+        masked_transcript: Optional[Dict[str, Any]] = None
+        if transcript_dict is not None:
+            masked_transcript = transcript_dict.copy()
+            raw_segments = masked_transcript.get("segments") or []
+            masked_segments: List[Dict[str, Any]] = []
+            for idx, segment in enumerate(raw_segments):
+                seg_copy = segment.copy()
+                raw_text = seg_copy.get("text") or ""
+                if raw_text:
+                    masked_text, stats = self.pii_masker.mask_text(raw_text, audit=False)
+                    seg_copy["text"] = masked_text
+                    if seg_copy.get("words") and isinstance(seg_copy["words"], list):
+                        seg_copy["words"] = self._mask_segment_words(seg_copy["words"], raw_text)
+                    for pii_type, count in stats.items():
+                        audit_entries.append({
+                            "pii_type": pii_type,
+                            "masked_token": PII_PATTERNS[pii_type][1],
+                            "occurrence_count": count,
+                            "source_field": "transcript",
+                            "segment_index": idx,
+                        })
+                masked_segments.append(seg_copy)
+            masked_transcript["segments"] = masked_segments
+
+        # 2. Mask agent findings evidence text
+        masked_findings: List[Dict[str, Any]] = []
+        for idx, finding in enumerate(agent_findings or []):
+            finding_copy = finding.copy()
+            evidence_text = finding_copy.get("evidence_text") or ""
+            if evidence_text:
+                masked_text, stats = self.pii_masker.mask_text(evidence_text, audit=False)
+                finding_copy["evidence_text"] = masked_text
+                for pii_type, count in stats.items():
+                    audit_entries.append({
+                        "pii_type": pii_type,
+                        "masked_token": PII_PATTERNS[pii_type][1],
+                        "occurrence_count": count,
+                        "source_field": "agent_findings",
+                        "segment_index": idx,
+                    })
+            masked_findings.append(finding_copy)
+
+        # 3. Mask reasons
+        masked_reasons: List[str] = []
+        for idx, reason in enumerate(reasons or []):
+            if isinstance(reason, str) and reason:
+                masked_reason, stats = self.pii_masker.mask_text(reason, audit=False)
+                masked_reasons.append(masked_reason)
+                for pii_type, count in stats.items():
+                    audit_entries.append({
+                        "pii_type": pii_type,
+                        "masked_token": PII_PATTERNS[pii_type][1],
+                        "occurrence_count": count,
+                        "source_field": "reasons",
+                        "segment_index": idx,
+                    })
+            else:
+                masked_reasons.append(reason)
+
+        # 4. Persist PII masking audit metadata into SQLite (no raw PII stored)
+        if db is not None and call_id:
+            from app.models.call import PIIMaskingRecord
+
+            existing_records = (
+                db.query(PIIMaskingRecord)
+                .filter(PIIMaskingRecord.call_id == call_id)
+                .all()
+            )
+            for rec in existing_records:
+                db.delete(rec)
+            if existing_records:
+                db.flush()
+
+            for entry in audit_entries:
+                db.add(
+                    PIIMaskingRecord(
+                        call_id=call_id,
+                        pii_type=entry["pii_type"],
+                        masked_token=entry["masked_token"],
+                        occurrence_count=entry["occurrence_count"],
+                        source_field=entry["source_field"],
+                        segment_index=entry["segment_index"],
+                    )
+                )
+
+        if audit_entries:
+            total_masked = sum(e["occurrence_count"] for e in audit_entries)
+            logger.info(
+                "[%s] Stored masked transcript/findings and recorded %d PII mask audit rows (%d occurrences)",
+                call_id,
+                len(audit_entries),
+                total_masked,
+            )
+
+        return masked_transcript, masked_findings, masked_reasons, audit_entries
 
 
 # Singleton instance

@@ -609,5 +609,109 @@ def test_cleanup_idempotent(test_db, test_user):
     db.close()
 
 
+def test_mask_and_record_for_storage_sqlite(test_db, test_user):
+    """Verify masked transcript/findings + PIIMaskingRecord audit rows are saved in SQLite without raw PII."""
+    from app.models.call import PIIMaskingRecord
+
+    db = TestingSessionLocal()
+    call = CallRecord(
+        owner_id=test_user.id,
+        original_filename="pii_call.wav",
+        stored_filename="pii_call_stored.wav",
+        storage_reference="/fake/path/pii_call.wav",
+        status="completed",
+        analysis_mode="real",
+    )
+    db.add(call)
+    db.commit()
+    db.refresh(call)
+
+    privacy_service = get_privacy_service()
+    raw_transcript = {
+        "call_id": call.id,
+        "language": "en",
+        "transcription_status": "completed",
+        "segments": [
+            {
+                "start": 0.0,
+                "end": 4.0,
+                "speaker": "caller",
+                "text": "Call 9876543210 or email scam@example.com with cvv 456",
+                "words": [
+                    {"word": "Call", "start": 0.0, "end": 0.4},
+                    {"word": "9876543210", "start": 0.5, "end": 1.2},
+                    {"word": "scam@example.com", "start": 1.5, "end": 2.4},
+                ],
+            }
+        ],
+    }
+    raw_findings = [
+        {
+            "agent": "cred",
+            "signal": "cvv_request",
+            "severity": "critical",
+            "evidence_text": "Give cvv 456",
+            "source": "tier1",
+        }
+    ]
+    raw_reasons = ["Caller asked for 9876543210"]
+
+    masked_t, masked_f, masked_r, _ = privacy_service.mask_and_record_for_storage(
+        db=db,
+        call_id=call.id,
+        transcript_dict=raw_transcript,
+        agent_findings=raw_findings,
+        reasons=raw_reasons,
+    )
+    report = AnalysisReport(
+        call_id=call.id,
+        transcript_json=json.dumps(masked_t),
+        agent_findings_json=json.dumps(masked_f),
+        risk_level="high",
+        risk_score=75.0,
+        reasons_json=json.dumps(masked_r),
+        recommended_actions_json="[]",
+        warnings_json="[]",
+        analysis_mode="real",
+    )
+    db.add(report)
+    db.commit()
+
+    # Check stored AnalysisReport JSON has no raw PII
+    stored_report = db.query(AnalysisReport).filter(AnalysisReport.call_id == call.id).first()
+    assert "9876543210" not in stored_report.transcript_json
+    assert "scam@example.com" not in stored_report.transcript_json
+    assert "456" not in stored_report.transcript_json
+    assert "[MASKED_PHONE]" in stored_report.transcript_json
+    assert "[MASKED_EMAIL]" in stored_report.transcript_json
+    assert "[MASKED_CVV]" in stored_report.transcript_json
+    assert "456" not in stored_report.agent_findings_json
+    assert "9876543210" not in stored_report.reasons_json
+
+    # Check PIIMaskingRecord rows exist in SQLite and contain zero raw PII
+    records = db.query(PIIMaskingRecord).filter(PIIMaskingRecord.call_id == call.id).all()
+    assert len(records) >= 5
+    tokens = {(r.source_field, r.pii_type, r.masked_token) for r in records}
+    assert ("transcript", "phone", "[MASKED_PHONE]") in tokens
+    assert ("transcript", "email", "[MASKED_EMAIL]") in tokens
+    assert ("transcript", "cvv", "[MASKED_CVV]") in tokens
+    assert ("agent_findings", "cvv", "[MASKED_CVV]") in tokens
+    assert ("reasons", "phone", "[MASKED_PHONE]") in tokens
+
+    # Idempotency check
+    privacy_service.mask_and_record_for_storage(
+        db=db,
+        call_id=call.id,
+        transcript_dict=raw_transcript,
+        agent_findings=raw_findings,
+        reasons=raw_reasons,
+    )
+    db.commit()
+    records_after = db.query(PIIMaskingRecord).filter(PIIMaskingRecord.call_id == call.id).all()
+    assert len(records_after) == len(records)
+
+    db.close()
+
+
 # Import missing module
 import os
