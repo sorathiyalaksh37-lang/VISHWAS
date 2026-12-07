@@ -125,7 +125,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-slate-900"
+              className="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all shadow-lg shadow-emerald-600/20 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               {isLoading ? 'Please wait...' : isRegisterMode ? 'Create Account' : 'Sign In'}
             </button>
@@ -135,7 +135,7 @@ export function LoginPage() {
             <button
               type="button"
               onClick={toggleMode}
-              className="text-sm text-blue-400 hover:text-blue-300 transition-colors"
+              className="text-sm text-emerald-400 hover:text-emerald-300 transition-colors"
             >
               {isRegisterMode
                 ? 'Already have an account? Sign in'
@@ -143,12 +143,22 @@ export function LoginPage() {
             </button>
           </div>
 
-          {/* Demo Account Notice */}
+          {/* Demo Account Quick Fill */}
           {!isRegisterMode && (
-            <div className="mt-6 p-3 bg-blue-500/20 border border-blue-500/50 rounded-lg">
-              <p className="text-xs text-blue-200 text-center">
+            <div className="mt-6 p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-lg space-y-2">
+              <p className="text-xs text-emerald-200 text-center">
                 <strong>Demo Account:</strong> admin@vishwas.local / admin123
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmail('admin@vishwas.local')
+                  setPassword('admin123')
+                }}
+                className="w-full py-1.5 text-xs font-medium text-emerald-300 border border-emerald-500/30 rounded-md hover:bg-emerald-500/15 transition-colors"
+              >
+                Fill Demo Credentials
+              </button>
             </div>
           )}
         </div>

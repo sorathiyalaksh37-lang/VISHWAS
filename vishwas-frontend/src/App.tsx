@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import './App.css'
-import { AuthProvider } from './contexts/AuthContext'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { Shell } from './components/layout/Shell'
 import { AnalyseACall } from './pages/AnalyseACall'
 import { AnalysisReport } from './pages/AnalysisReport'
 import { CallHistory } from './pages/CallHistory'
+import { LoginPage } from './pages/LoginPage'
 import { Overview } from './pages/Overview'
 import { LiveAnalysisPage } from './pages/LiveAnalysisPage'
 import { PrivacySettings } from './pages/PrivacySettings'
@@ -29,10 +30,21 @@ function readCompactPref(): boolean {
 }
 
 function AppContent() {
+  const { isAuthenticated, isLoading } = useAuth()
   const [activeItem, setActiveItem] = useState<NavItem>('overview')
   const [showReport, setShowReport] = useState(false)
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null)
   const [mountVoiceDetection, setMountVoiceDetection] = useState(false)
+
+  // Reset UI state whenever the user logs out
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setActiveItem('overview')
+      setShowReport(false)
+      setSelectedCallId(null)
+      setMountVoiceDetection(false)
+    }
+  }, [isAuthenticated])
 
   // Apply / remove the compact-layout attribute on <html>
   useEffect(() => {
@@ -115,8 +127,18 @@ function AppContent() {
         return <PrivacySettings />
     }
   }
-  // AUTHENTICATION DISABLED - Direct access to dashboard
-  // Show main app without authentication
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#090D16] text-slate-300 text-sm">
+        Verifying session...
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return <LoginPage />
+  }
+
   return (
     <Shell activeItem={activeItem} onNavigate={handleNavigate}>
       {activeItem !== 'voice-detection' && (
