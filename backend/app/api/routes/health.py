@@ -14,5 +14,7 @@ async def health_check():
     return HealthResponse(
         status="ok",
         service=settings.app_name,
-        version=settings.app_version
+        version=settings.app_version,
+        analysis_mode=settings.analysis_mode,
+        voice_layer_enabled=settings.enable_voice_layer,
     )

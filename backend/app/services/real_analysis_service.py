@@ -299,12 +299,31 @@ class RealAnalysisService:
                 from app.extractors.parameter_extractor import build_call_parameters
                 from app.trust_engine.parameter_scorer import score_from_parameters
 
-                # Convert raw voice_dict -> VoiceEvidence schema if available
+                # Convert flat VoiceLayer dict -> structured VoiceEvidence schema so voice score is applied
                 _voice_schema_evidence = None
                 if voice_dict and voice_dict.get("status") == "ok":
                     try:
-                        from app.schemas.evidence import VoiceEvidence as _VE
-                        _voice_schema_evidence = _VE(**voice_dict)
+                        from app.schemas.evidence import (
+                            VoiceEvidence as _VE,
+                            VoiceQualityEvidence as _VQE,
+                            VoiceSpoofEvidence as _VSE,
+                        )
+                        spoof_val = voice_dict.get("spoof_prob")
+                        if spoof_val is None:
+                            ai_det = voice_dict.get("ai_voice_detection") or {}
+                            spoof_val = ai_det.get("spoof_score")
+                        _voice_schema_evidence = _VE(
+                            status="ok",
+                            quality=_VQE(
+                                duration_s=float(voice_dict.get("duration_s") or 3.0),
+                                snr_db=voice_dict.get("snr_db"),
+                            ),
+                            spoof_detection=_VSE(
+                                spoof_prob=float(spoof_val),
+                                windows_analyzed=int(voice_dict.get("windows_analyzed") or 1),
+                                model=str(voice_dict.get("model") or "AASIST-L"),
+                            ) if spoof_val is not None else None,
+                        )
                     except Exception:
                         pass
 

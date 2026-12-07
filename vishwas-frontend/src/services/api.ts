@@ -48,6 +48,8 @@ export interface HealthResponse {
   status: string
   service: string
   version: string
+  analysis_mode?: string | null
+  voice_layer_enabled?: boolean | null
 }
 
 export interface UploadResponse {

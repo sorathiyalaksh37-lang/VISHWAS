@@ -11,6 +11,8 @@ class HealthResponse(BaseModel):
     status: str = Field(..., description="Service status")
     service: str = Field(..., description="Service name")
     version: str = Field(..., description="API version")
+    analysis_mode: Optional[str] = Field(None, description="Configured analysis mode (real or mock)")
+    voice_layer_enabled: Optional[bool] = Field(None, description="Whether voice anti-spoof layer is enabled")
 
 
 class UploadResponse(BaseModel):

@@ -1,16 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
+  CheckCircle2Icon,
   DatabaseIcon,
   LayoutIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
+  ServerIcon,
   Settings2Icon,
+  WifiOffIcon,
 } from 'lucide-react'
+import { apiClient, type HealthResponse } from '../services/api'
 
-// ──────────────────────────────────────────────────────────────────────────────
-// Preferences stored in localStorage
-// Only harmless interface preferences are persisted — never recordings,
-// transcripts, or analysis data.
-// ──────────────────────────────────────────────────────────────────────────────
 const PREFS_KEY = 'vishwas:ui-prefs'
 
 interface UIPrefs {
@@ -24,7 +24,7 @@ function loadPrefs(): UIPrefs {
     const raw = localStorage.getItem(PREFS_KEY)
     if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) }
   } catch {
-    // If parsing fails, fall through to defaults
+    // Fall through to defaults
   }
   return { ...DEFAULT_PREFS }
 }
@@ -32,24 +32,32 @@ function loadPrefs(): UIPrefs {
 function savePrefs(prefs: UIPrefs) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
-    // Notify App.tsx (same tab) so it can apply or remove data-compact immediately
     window.dispatchEvent(new Event('vishwas:prefs-changed'))
   } catch {
-    // Silently ignore storage errors (e.g. private-browsing quota)
+    // Ignore storage errors
   }
 }
 
 /**
- * Privacy & Settings page.
- *
- * Sections:
- *  1. Privacy and Data Handling — honest, factual statements only
- *  2. Interface Preferences   — compact-layout toggle, reset; persisted in localStorage
+ * Privacy & Settings page — live backend connectivity diagnostics,
+ * accurate data-handling statements, and interface preferences.
  */
 export function PrivacySettings() {
   const [prefs, setPrefs] = useState<UIPrefs>(loadPrefs)
+  const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [checking, setChecking] = useState(true)
 
-  // Persist whenever prefs change
+  const checkBackend = useCallback(async () => {
+    setChecking(true)
+    const res = await apiClient.checkHealth()
+    setHealth(res)
+    setChecking(false)
+  }, [])
+
+  useEffect(() => {
+    void checkBackend()
+  }, [checkBackend])
+
   useEffect(() => {
     savePrefs(prefs)
   }, [prefs])
@@ -64,6 +72,8 @@ export function PrivacySettings() {
     savePrefs(defaults)
   }
 
+  const isConnected = health !== null && health.status === 'ok'
+
   return (
     <div className="page-content">
       {/* Page heading */}
@@ -74,12 +84,83 @@ export function PrivacySettings() {
         <div>
           <h1 className="page-heading__title">Privacy &amp; Settings</h1>
           <p className="page-heading__subtitle">
-            Manage data handling policies and interface preferences.
+            Backend analysis status, local data handling policies, and interface preferences.
           </p>
         </div>
       </div>
 
-      {/* ── Section 1: Privacy and Data Handling ─────────────────────────── */}
+      {/* ── Section 1: Live Backend Connection & Analysis Engine ─────────── */}
+      <section className="settings-section" aria-labelledby="backend-status-heading">
+        <div className="settings-section__header">
+          <div className="settings-section__icon" aria-hidden="true">
+            <ServerIcon size={16} strokeWidth={1.75} />
+          </div>
+          <h2 id="backend-status-heading" className="settings-section__title">
+            Backend Analysis Engine
+          </h2>
+        </div>
+
+        <div className="settings-section__body">
+          <div className="connection-row">
+            <div
+              className={`connection-status${isConnected ? ' topbar__status--connected' : ''}`}
+              role="status"
+            >
+              {isConnected ? (
+                <CheckCircle2Icon size={14} className="text-emerald-400" aria-hidden="true" />
+              ) : (
+                <WifiOffIcon size={14} className="connection-status__icon" aria-hidden="true" />
+              )}
+              <span>
+                {checking
+                  ? 'Checking backend connection...'
+                  : isConnected
+                  ? `Connected to ${health.service} v${health.version}`
+                  : 'Backend not reachable — start backend service on port 8000'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="btn-ghost btn-ghost--sm"
+              onClick={() => void checkBackend()}
+              disabled={checking}
+            >
+              <RefreshCwIcon size={13} className={checking ? 'ov-spin' : ''} aria-hidden="true" />
+              {checking ? 'Checking...' : 'Test Connection'}
+            </button>
+          </div>
+
+          {isConnected ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <span className="ov-trust-pill">
+                Analysis Mode:{' '}
+                <strong className="text-emerald-400 uppercase ml-1">
+                  {health.analysis_mode || 'real'}
+                </strong>
+              </span>
+              <span className="ov-trust-pill">
+                ASR Engine: <strong className="text-slate-200 ml-1">faster-whisper</strong>
+              </span>
+              <span className="ov-trust-pill">
+                Voice Anti-Spoof:{' '}
+                <strong className="text-emerald-400 ml-1">
+                  {health.voice_layer_enabled !== false ? 'AASIST-L Active' : 'Disabled'}
+                </strong>
+              </span>
+            </div>
+          ) : (
+            !checking && (
+              <p className="connection-notice" role="alert">
+                The frontend cannot reach <code>/api/v1/health</code>. Run <code>./start.sh</code> in
+                the project root to start the FastAPI analysis backend.
+              </p>
+            )
+          )}
+        </div>
+      </section>
+
+      {/* ── Section 2: Privacy and Data Handling ─────────────────────────── */}
       <section className="settings-section" aria-labelledby="privacy-heading">
         <div className="settings-section__header">
           <div className="settings-section__icon" aria-hidden="true">
@@ -96,32 +177,32 @@ export function PrivacySettings() {
               <li className="privacy-list__item">
                 <span className="privacy-list__dot" aria-hidden="true" />
                 <span>
-                  <strong>No recordings are uploaded.</strong> This frontend does not transmit audio
-                  files to any server. Files you select remain in your browser memory only.
+                  <strong>Local backend processing.</strong> Audio recordings uploaded in Analyse a Call
+                  or Live Voice Detection are sent only to your configured VISHWAS FastAPI backend
+                  (stored in <code>backend/storage/uploads/</code> with SHA-256 integrity hashes in{' '}
+                  <code>backend/vishwas.db</code>).
                 </span>
               </li>
               <li className="privacy-list__item">
                 <span className="privacy-list__dot" aria-hidden="true" />
                 <span>
-                  <strong>Analysis requires backend integration.</strong> Voice-authenticity checks
-                  and risk assessments are performed by the backend service, which is not currently
-                  connected.
+                  <strong>PII redaction before scoring.</strong> Sensitive identifiers (OTPs, phone
+                  numbers, email addresses, account numbers) are masked before evidence extraction and
+                  deterministic Trust Judge scoring.
                 </span>
               </li>
               <li className="privacy-list__item">
                 <span className="privacy-list__dot" aria-hidden="true" />
                 <span>
-                  <strong>Local preferences only.</strong> The only data stored in your browser is
-                  harmless interface preferences (e.g. layout toggle). No recordings, transcripts,
-                  or analysis results are persisted locally.
+                  <strong>Voiceprint embeddings only.</strong> Enrolled Trust Graph contacts retain
+                  speaker embeddings in SQLite rather than raw enrollment audio files.
                 </span>
               </li>
               <li className="privacy-list__item">
-                <span className="privacy-list__dot privacy-list__dot--warn" aria-hidden="true" />
+                <span className="privacy-list__dot" aria-hidden="true" />
                 <span>
-                  <strong>Unverified claims excluded.</strong> Encryption standards, automatic
-                  deletion schedules, and regulatory certifications are not claimed here because
-                  they have not been verified in the current codebase.
+                  <strong>Browser storage scope.</strong> Only your JWT session token, user profile,
+                  and UI layout preferences are stored in browser <code>localStorage</code>.
                 </span>
               </li>
             </ul>
@@ -129,7 +210,7 @@ export function PrivacySettings() {
         </div>
       </section>
 
-      {/* ── Section 2: Interface Preferences ─────────────────────────────── */}
+      {/* ── Section 3: Interface Preferences ─────────────────────────────── */}
       <section className="settings-section" aria-labelledby="prefs-heading">
         <div className="settings-section__header">
           <div className="settings-section__icon" aria-hidden="true">
@@ -141,7 +222,6 @@ export function PrivacySettings() {
         </div>
 
         <div className="settings-section__body">
-          {/* Compact layout toggle */}
           <div className="pref-row">
             <div className="pref-row__text">
               <span className="pref-row__label">Compact Layout</span>
@@ -162,7 +242,6 @@ export function PrivacySettings() {
 
           <div className="pref-divider" />
 
-          {/* Reset preferences */}
           <div className="pref-row">
             <div className="pref-row__text">
               <span className="pref-row__label">Reset Preferences</span>
@@ -180,10 +259,9 @@ export function PrivacySettings() {
             </button>
           </div>
 
-          {/* Stored-data note */}
           <p className="prefs-note" role="note">
             Preferences are stored in your browser&apos;s localStorage under the key&nbsp;
-            <code>{PREFS_KEY}</code>. No sensitive data is persisted.
+            <code>{PREFS_KEY}</code>.
           </p>
         </div>
       </section>

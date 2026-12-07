@@ -104,7 +104,7 @@ export function AnalyseACall({ onViewReport }: AnalyseACallProps) {
     }, 200)
 
     try {
-      const upload = await apiClient.uploadRecording(file)
+      const upload = await apiClient.uploadRecording(file, { forceReal: true })
       clearInterval(progInterval)
       setUploadProgress(100)
 
