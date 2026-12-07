@@ -3,7 +3,7 @@ import {
   UsersIcon, PlusIcon, UserIcon, BuildingIcon,
   ClockIcon, MicIcon, CheckCircle2Icon, XCircleIcon,
   LoaderIcon, SearchIcon, RefreshCwIcon, PhoneIcon, UploadIcon,
-  AlertCircleIcon,
+  AlertCircleIcon, PencilIcon, Trash2Icon,
 } from 'lucide-react'
 import { InteractiveTrustGraph } from '../components/InteractiveTrustGraph'
 
@@ -91,12 +91,23 @@ function layoutNodes(contacts: Contact[], width: number, height: number): GraphN
   })
 }
 
-// ── Add Contact Modal ─────────────────────────────────────────────────────────
+// ── Add / Edit Contact Modal ─────────────────────────────────────────────────
 
-function AddContactModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
-  const [name, setName] = useState('')
-  const [relation, setRelation] = useState('')
-  const [numbers, setNumbers] = useState([''])
+function ContactFormModal({
+  initialContact,
+  onClose,
+  onSaved,
+}: {
+  initialContact?: Contact | null
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const isEdit = Boolean(initialContact)
+  const [name, setName] = useState(initialContact?.name || '')
+  const [relation, setRelation] = useState(initialContact?.relation || '')
+  const [numbers, setNumbers] = useState<string[]>(
+    initialContact?.saved_numbers?.length ? initialContact.saved_numbers : ['']
+  )
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -105,17 +116,20 @@ function AddContactModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
     setLoading(true)
     setError('')
     const nums = numbers.filter(n => n.trim()).join(',')
-    const url = `${API_BASE}/contacts?name=${encodeURIComponent(name.trim())}${relation ? `&relation=${encodeURIComponent(relation)}` : ''}${nums ? `&saved_numbers=${encodeURIComponent(nums)}` : ''}`
+    const base = isEdit
+      ? `${API_BASE}/contacts/${initialContact!.contact_id}`
+      : `${API_BASE}/contacts`
+    const url = `${base}?name=${encodeURIComponent(name.trim())}${relation ? `&relation=${encodeURIComponent(relation)}` : ''}${isEdit || nums ? `&saved_numbers=${encodeURIComponent(nums)}` : ''}`
     try {
-      const r = await fetch(url, { 
-        method: 'POST',
-        headers: getAuthHeaders()
+      const r = await fetch(url, {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: getAuthHeaders(),
       })
       if (!r.ok) throw new Error(await r.text())
-      onAdded()
+      onSaved()
       onClose()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to add contact')
+      setError(e instanceof Error ? e.message : `Failed to ${isEdit ? 'update' : 'add'} contact`)
     } finally {
       setLoading(false)
     }
@@ -125,7 +139,7 @@ function AddContactModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>Add Trusted Contact</h3>
+          <h3>{isEdit ? 'Edit Contact' : 'Add Trusted Contact'}</h3>
           <button className="analyse-file-remove" onClick={onClose}><XCircleIcon size={18} /></button>
         </div>
 
@@ -187,7 +201,7 @@ function AddContactModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
             onClick={submit}
           >
             {loading ? <LoaderIcon size={14} className="analysis-status__spinner" /> : <PlusIcon size={14} />}
-            Add Contact
+            {isEdit ? 'Save Changes' : 'Add Contact'}
           </button>
         </div>
       </div>
@@ -314,9 +328,27 @@ export function TrustGraphPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [showAddModal, setShowAddModal] = useState(false)
+  const [editContact, setEditContact] = useState<Contact | null>(null)
   const [enrollContact, setEnrollContact] = useState<Contact | null>(null)
   const [nodes, setNodes] = useState<GraphNode[]>([])
   const [updatingTrust, setUpdatingTrust] = useState(false)
+
+  async function deleteContact(contactId: string) {
+    setUpdatingTrust(true)
+    try {
+      const r = await fetch(`${API_BASE}/contacts/${contactId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      if (selected === contactId) setSelected(null)
+      await fetchContacts()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to delete contact')
+    } finally {
+      setUpdatingTrust(false)
+    }
+  }
 
   async function updateTrustLevel(contactId: string, level: 'high' | 'medium' | 'low') {
     setUpdatingTrust(true)
@@ -363,7 +395,7 @@ export function TrustGraphPage() {
     (c.relation || '').toLowerCase().includes(search.toLowerCase())
   )
 
-  const enrolledCount = contacts.filter(c => c.voiceprint_enrolled).length
+  const highTrustCount = contacts.filter(c => (c.trust_level || 'high') === 'high').length
   const flaggedCount = contacts.filter(c => c.trust_level === 'low').length
   const suspiciousCount = contacts.filter(c => c.trust_level === 'medium').length
 
@@ -397,8 +429,8 @@ export function TrustGraphPage() {
           <div className="summary-card__value">{contacts.length}</div>
         </div>
         <div className="summary-card">
-          <div className="summary-card__label">Voiceprints Enrolled</div>
-          <div className="summary-card__value" style={{ color: 'var(--color-accent)' }}>{enrolledCount}</div>
+          <div className="summary-card__label">High Trust</div>
+          <div className="summary-card__value" style={{ color: 'var(--color-accent)' }}>{highTrustCount}</div>
         </div>
         <div className="summary-card">
           <div className="summary-card__label">Suspicious</div>
@@ -592,14 +624,34 @@ export function TrustGraphPage() {
                 </p>
               )}
 
-              <button
-                className={selectedContact.voiceprint_enrolled ? 'btn-ghost btn-ghost--sm' : 'btn-primary'}
-                style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 6 }}
-                onClick={() => setEnrollContact(selectedContact)}
-              >
-                <MicIcon size={13} />
-                {selectedContact.voiceprint_enrolled ? 'Re-enroll Voiceprint' : 'Enroll Voiceprint'}
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className={selectedContact.voiceprint_enrolled ? 'btn-ghost btn-ghost--sm' : 'btn-primary'}
+                  style={{ flex: 1, justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 6 }}
+                  onClick={() => setEnrollContact(selectedContact)}
+                >
+                  <MicIcon size={13} />
+                  {selectedContact.voiceprint_enrolled ? 'Re-enroll' : 'Enroll Voice'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-ghost--sm"
+                  title="Edit contact"
+                  onClick={() => setEditContact(selectedContact)}
+                >
+                  <PencilIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-ghost--sm"
+                  title="Delete contact"
+                  style={{ color: '#ef4444' }}
+                  disabled={updatingTrust}
+                  onClick={() => deleteContact(selectedContact.contact_id)}
+                >
+                  <Trash2Icon size={13} />
+                </button>
+              </div>
             </div>
           )}
 
@@ -653,8 +705,12 @@ export function TrustGraphPage() {
       </div>
 
       {/* Modals */}
-      {showAddModal && (
-        <AddContactModal onClose={() => setShowAddModal(false)} onAdded={fetchContacts} />
+      {(showAddModal || editContact) && (
+        <ContactFormModal
+          initialContact={editContact}
+          onClose={() => { setShowAddModal(false); setEditContact(null) }}
+          onSaved={fetchContacts}
+        />
       )}
       {enrollContact && (
         <EnrollModal

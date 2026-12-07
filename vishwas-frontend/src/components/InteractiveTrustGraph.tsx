@@ -26,6 +26,17 @@ function trustColor(trust: string): string {
   }
 }
 
+function cleanInitials(label: string): string {
+  const words = label
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (words.length === 0) return label.slice(0, 2).toUpperCase() || '?'
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
+  return (words[0][0] + words[1][0]).toUpperCase()
+}
+
 export function InteractiveTrustGraph({ nodes, selected, onSelect }: InteractiveTrustGraphProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const nodesRef = useRef<GraphNode[]>([])
@@ -33,13 +44,22 @@ export function InteractiveTrustGraph({ nodes, selected, onSelect }: Interactive
   const mouseRef = useRef({ x: 0, y: 0 })
   const animRef = useRef<number>(0)
 
-  // Initialize nodes with current data
+  // Always sync incoming node properties (trust_level, label, relation, enrolled) while preserving live positions
   useEffect(() => {
-    if (nodes.length > 0 && nodesRef.current.length === 0) {
-      nodesRef.current = nodes.map(n => ({ ...n }))
-    } else if (nodes.length !== nodesRef.current.length) {
-      nodesRef.current = nodes.map(n => ({ ...n }))
-    }
+    const existingById = new Map(nodesRef.current.map(n => [n.id, n]))
+    nodesRef.current = nodes.map(n => {
+      const prev = existingById.get(n.id)
+      if (prev) {
+        return {
+          ...prev,
+          label: n.label,
+          relation: n.relation,
+          enrolled: n.enrolled,
+          trust_level: n.trust_level,
+        }
+      }
+      return { ...n }
+    })
   }, [nodes])
 
   // Physics simulation
@@ -211,19 +231,25 @@ export function InteractiveTrustGraph({ nodes, selected, onSelect }: Interactive
       ctx.lineWidth = (isSelected || isDragging) ? 4 : 3
       ctx.stroke()
 
-      // Initials
+      // Initials (alphanumeric, emoji-safe)
       ctx.shadowBlur = 0
-      const initials = n.label.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
+      const initials = cleanInitials(n.label)
       ctx.fillStyle = color
       ctx.font = `${(isSelected || isDragging) ? 'bold' : '600'} ${(isSelected || isDragging) ? 15 : 13}px Inter, sans-serif`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(initials, n.x, n.y)
 
-      // Label below
+      // Label + relation subtitle below node
+      const displayLabel = n.label.length > 18 ? `${n.label.slice(0, 17)}…` : n.label
       ctx.fillStyle = (isSelected || isDragging) ? '#f1f5f9' : '#cbd5e1'
       ctx.font = `${(isSelected || isDragging) ? '600' : '500'} 13px Inter, sans-serif`
-      ctx.fillText(n.label.split(' ')[0], n.x, n.y + r + 18)
+      ctx.fillText(displayLabel, n.x, n.y + r + 17)
+      if (n.relation) {
+        ctx.fillStyle = '#94a3b8'
+        ctx.font = '500 10px Inter, sans-serif'
+        ctx.fillText(n.relation, n.x, n.y + r + 32)
+      }
 
       // Status indicator
       ctx.shadowBlur = 0
@@ -269,10 +295,11 @@ export function InteractiveTrustGraph({ nodes, selected, onSelect }: Interactive
     if (!canvas) return
     
     const resize = () => {
-      canvas.width = canvas.offsetWidth * window.devicePixelRatio
-      canvas.height = canvas.offsetHeight * window.devicePixelRatio
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = canvas.offsetWidth * dpr
+      canvas.height = canvas.offsetHeight * dpr
       const ctx = canvas.getContext('2d')!
-      ctx.scale(window.devicePixelRatio, window.devicePixelRatio)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     }
     
     resize()
@@ -309,6 +336,7 @@ export function InteractiveTrustGraph({ nodes, selected, onSelect }: Interactive
         return
       }
     }
+    onSelect('')
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {

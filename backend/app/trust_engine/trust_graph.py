@@ -8,12 +8,54 @@ Key Principle: Unknown != Fraudulent
 Missing context means UNKNOWN, not MISMATCH.
 """
 import logging
+import re
 from enum import Enum
 from typing import Optional, List, Dict, Any
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models.call import Contact
 
 logger = logging.getLogger(__name__)
+
+_RELATION_GROUPS: List[List[str]] = [
+    ["mother", "mom", "mumma", "mummy", "ma", "maa", "amma"],
+    ["father", "dad", "daddy", "papa", "pitaji"],
+    ["child", "son", "daughter", "beta", "beti", "bitiya"],
+    ["sibling", "brother", "sister", "bhai", "bhaiya", "behan", "didi"],
+    ["spouse", "husband", "wife", "partner"],
+    ["bank", "organization", "institution"],
+]
+
+_RELATION_SYNONYMS: Dict[str, List[str]] = {
+    term: group + ["relative"]
+    for group in _RELATION_GROUPS
+    for term in group
+}
+
+
+def _normalize_digits(phone: Optional[str]) -> str:
+    """Strip non-digit characters for tolerant phone comparisons."""
+    return re.sub(r"\D+", "", phone or "")
+
+
+def _phones_match(caller_number: str, candidate: str) -> bool:
+    """Match exact strings or normalized digits (last 10 digits for international formats)."""
+    if caller_number.strip() == candidate.strip():
+        return True
+    d1 = _normalize_digits(caller_number)
+    d2 = _normalize_digits(candidate)
+    if not d1 or not d2:
+        return False
+    if d1 == d2:
+        return True
+    if len(d1) >= 10 and len(d2) >= 10 and d1[-10:] == d2[-10:]:
+        return True
+    return False
+
+
+def _clean_alpha(text: Optional[str]) -> str:
+    """Normalize display names by stripping emojis/punctuation for fuzzy lookup."""
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
 class ChannelStatus(str, Enum):
@@ -40,15 +82,23 @@ class TrustGraph:
     - Automatically collecting contact data
     """
     
-    def __init__(self, db_session: Session):
+    def __init__(self, db_session: Session, owner_id: Optional[str] = None):
         """
         Initialize Trust Graph with database session.
         
         Args:
             db_session: SQLAlchemy database session
+            owner_id: Optional user ID to isolate multi-user contacts
         """
         self.db = db_session
+        self.owner_id = owner_id
         logger.info("TrustGraph initialized")
+
+    def _base_query(self):
+        q = self.db.query(Contact)
+        if self.owner_id:
+            q = q.filter(Contact.owner_id == self.owner_id)
+        return q
     
     def add_contact(
         self,
@@ -71,8 +121,8 @@ class TrustGraph:
         """
         import json
         
-        # Check for existing contact by name
-        existing = self.db.query(Contact).filter(
+        # Check for existing contact by name within scope
+        existing = self._base_query().filter(
             Contact.name == name
         ).first()
         
@@ -92,6 +142,7 @@ class TrustGraph:
         else:
             # Create new contact
             contact = Contact(
+                owner_id=self.owner_id,
                 name=name,
                 relation=relation,
                 saved_numbers=json.dumps(phone_numbers) if phone_numbers else None,
@@ -104,29 +155,54 @@ class TrustGraph:
             return contact
     
     def get_contact_by_name(self, name: str) -> Optional[Contact]:
-        """Retrieve contact by name (case-insensitive)."""
-        return self.db.query(Contact).filter(
-            Contact.name.ilike(name)  # Case-insensitive match
+        """Retrieve contact by name (case-insensitive, emoji-tolerant)."""
+        exact = self._base_query().filter(
+            Contact.name.ilike(name)
         ).first()
+        if exact:
+            return exact
+
+        target = _clean_alpha(name)
+        if not target:
+            return None
+        for contact in self._base_query().all():
+            cleaned = _clean_alpha(contact.name)
+            if cleaned and cleaned == target:
+                return contact
+        return None
     
     def get_contact_by_relation(self, relation: str) -> Optional[Contact]:
-        """Retrieve contact by relationship type (e.g., 'mother')."""
-        return self.db.query(Contact).filter(
-            Contact.relation == relation.lower()
+        """Retrieve contact by relationship type (case-insensitive with synonym support)."""
+        rel_lower = (relation or "").strip().lower()
+        if not rel_lower:
+            return None
+
+        exact = self._base_query().filter(
+            func.lower(Contact.relation) == rel_lower
         ).first()
+        if exact:
+            return exact
+
+        aliases = set(_RELATION_SYNONYMS.get(rel_lower, [rel_lower]))
+        for contact in self._base_query().all():
+            c_rel = (contact.relation or "").strip().lower()
+            c_name = _clean_alpha(contact.name)
+            if c_rel in aliases or any(alias in c_name.split() for alias in aliases if alias != "relative"):
+                return contact
+        return None
     
     def get_contact_by_phone(self, phone: str) -> Optional[Contact]:
-        """Retrieve contact by phone number."""
+        """Retrieve contact by phone number (format-normalized)."""
         import json
         
-        contacts = self.db.query(Contact).filter(
+        contacts = self._base_query().filter(
             Contact.saved_numbers.isnot(None)
         ).all()
         
         for contact in contacts:
             try:
                 numbers = json.loads(contact.saved_numbers)
-                if phone in numbers:
+                if any(_phones_match(phone, str(saved)) for saved in numbers):
                     return contact
             except (json.JSONDecodeError, TypeError):
                 continue
@@ -178,6 +254,7 @@ class TrustGraph:
                 context["contact_found"] = True
                 context["contact_name"] = contact.name
                 context["contact_relation"] = contact.relation
+                context["contact_trust_level"] = getattr(contact, "trust_level", "high") or "high"
                 return ChannelStatus.VERIFIED, context
             return ChannelStatus.UNKNOWN, context
         
@@ -197,13 +274,14 @@ class TrustGraph:
         context["contact_found"] = True
         context["contact_name"] = contact.name
         context["contact_relation"] = contact.relation
+        context["contact_trust_level"] = getattr(contact, "trust_level", "high") or "high"
         
         if contact.saved_numbers:
             try:
                 verified_numbers = json.loads(contact.saved_numbers)
                 context["verified_numbers"] = verified_numbers
                 
-                if caller_number in verified_numbers:
+                if any(_phones_match(caller_number, str(saved)) for saved in verified_numbers):
                     context["number_matches"] = True
                     return ChannelStatus.VERIFIED, context
                 else:

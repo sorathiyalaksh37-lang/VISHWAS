@@ -285,7 +285,7 @@ class RealAnalysisService:
                     call_id=call_id,
                 )
 
-                trust_graph = TrustGraph(db)
+                trust_graph = TrustGraph(db, owner_id=call.owner_id)
                 trust_context_data = trust_graph.get_trust_context(
                     caller_number=None,
                     claimed_identity=(

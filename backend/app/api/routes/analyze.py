@@ -531,7 +531,59 @@ async def create_contact(
         "relation": contact.relation,
         "saved_numbers": json.loads(contact.saved_numbers or "[]"),
         "voiceprint_enrolled": contact.voiceprint_embedding is not None,
+        "trust_level": getattr(contact, "trust_level", "high") or "high",
     }
+
+
+@router.put("/contacts/{contact_id}")
+async def update_contact(
+    contact_id: str,
+    name: str = Query(..., description="Contact name"),
+    relation: Optional[str] = Query(None, description="Relation (e.g. mother, bank)"),
+    saved_numbers: Optional[str] = Query(None, description="Comma-separated phone numbers"),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Update a trusted contact's details. **Authentication required.**"""
+    contact = db.query(Contact).filter(Contact.id == contact_id).first()
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    _check_contact_ownership(contact, current_user)
+
+    contact.name = name.strip()
+    contact.relation = relation.strip() if relation else None
+    if saved_numbers is not None:
+        cleaned_nums = [n.strip() for n in saved_numbers.split(",") if n.strip()]
+        contact.saved_numbers = json.dumps(cleaned_nums)
+
+    db.commit()
+    db.refresh(contact)
+    return {
+        "contact_id": contact.id,
+        "name": contact.name,
+        "relation": contact.relation,
+        "saved_numbers": json.loads(contact.saved_numbers or "[]"),
+        "voiceprint_enrolled": contact.voiceprint_embedding is not None,
+        "trust_level": getattr(contact, "trust_level", "high") or "high",
+    }
+
+
+@router.delete("/contacts/{contact_id}")
+async def delete_contact(
+    contact_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Delete a contact from the user's Trust Graph. **Authentication required.**"""
+    contact = db.query(Contact).filter(Contact.id == contact_id).first()
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    _check_contact_ownership(contact, current_user)
+
+    db.delete(contact)
+    db.commit()
+    logger.info(f"Deleted contact {contact_id} ({contact.name}) by user {current_user.email}")
+    return {"deleted": True, "contact_id": contact_id}
 
 
 # ── GET /contacts ──────────────────────────────────────────────────────────────
@@ -568,14 +620,16 @@ async def update_contact_trust(
     contact_id: str,
     trust_level: str = Query(..., description="Trust level: high, medium, or low"),
     flagged_by_call_id: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    """Manually update a contact's trust level."""
+    """Manually update a contact's trust level. **Authentication required.**"""
     if trust_level not in ('high', 'medium', 'low'):
         raise HTTPException(status_code=400, detail="trust_level must be 'high', 'medium', or 'low'")
     contact = db.query(Contact).filter(Contact.id == contact_id).first()
     if not contact:
         raise HTTPException(status_code=404, detail="Contact not found")
+    _check_contact_ownership(contact, current_user)
     contact.trust_level = trust_level
     if trust_level == 'high':
         contact.trust_flagged_by_call_id = None
