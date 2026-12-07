@@ -316,6 +316,23 @@ export function TrustGraphPage() {
   const [showAddModal, setShowAddModal] = useState(false)
   const [enrollContact, setEnrollContact] = useState<Contact | null>(null)
   const [nodes, setNodes] = useState<GraphNode[]>([])
+  const [updatingTrust, setUpdatingTrust] = useState(false)
+
+  async function updateTrustLevel(contactId: string, level: 'high' | 'medium' | 'low') {
+    setUpdatingTrust(true)
+    try {
+      const r = await fetch(`${API_BASE}/contacts/${contactId}/trust?trust_level=${level}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+      })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      await fetchContacts()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update contact trust level')
+    } finally {
+      setUpdatingTrust(false)
+    }
+  }
 
   async function fetchContacts() {
     setLoading(true); setError('')
@@ -502,7 +519,7 @@ export function TrustGraphPage() {
               {/* Trust level display */}
               <div style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '0.5rem 0.75rem', borderRadius: 8, marginBottom: 10,
+                padding: '0.5rem 0.75rem', borderRadius: 8, marginBottom: 8,
                 background: selectedContact.trust_level === 'low'
                   ? 'rgba(239,68,68,0.08)'
                   : selectedContact.trust_level === 'medium'
@@ -520,6 +537,35 @@ export function TrustGraphPage() {
                     Flagged {new Date(selectedContact.trust_flagged_at).toLocaleDateString()}
                   </span>
                 )}
+              </div>
+
+              {/* Manual trust level adjustment */}
+              <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+                {(['high', 'medium', 'low'] as const).map(lvl => {
+                  const active = selectedContact.trust_level === lvl
+                  const color = trustColor(lvl)
+                  const label = lvl === 'high' ? 'High Trust' : lvl === 'medium' ? 'Suspicious' : 'Flag Low'
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      disabled={updatingTrust || active}
+                      onClick={() => updateTrustLevel(selectedContact.contact_id, lvl)}
+                      className="btn-ghost btn-ghost--sm"
+                      style={{
+                        flex: 1,
+                        fontSize: '0.72rem',
+                        padding: '4px 6px',
+                        borderColor: active ? color : 'var(--color-border)',
+                        color: active ? color : 'var(--color-text-muted)',
+                        background: active ? `${color}18` : 'transparent',
+                        fontWeight: active ? 700 : 500,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
               </div>
 
               {selectedContact.saved_numbers.length > 0 && (

@@ -577,7 +577,10 @@ async def update_contact_trust(
     if not contact:
         raise HTTPException(status_code=404, detail="Contact not found")
     contact.trust_level = trust_level
-    if flagged_by_call_id:
+    if trust_level == 'high':
+        contact.trust_flagged_by_call_id = None
+        contact.trust_flagged_at = None
+    elif flagged_by_call_id:
         contact.trust_flagged_by_call_id = flagged_by_call_id
         contact.trust_flagged_at = datetime.now(timezone.utc)
     db.commit()
@@ -591,6 +594,41 @@ async def update_contact_trust(
     }
 
 
+def _contact_matches_report_identity(contact: Contact, report: AnalysisReport) -> bool:
+    """Return True only when this contact's name, relation, or saved number appears in scam evidence."""
+    findings = json.loads(report.agent_findings_json) if report.agent_findings_json else []
+    reasons = json.loads(report.reasons_json) if report.reasons_json else []
+    evidence_blob = " ".join(
+        [str(r) for r in reasons]
+        + [str(f.get("signal", "")) + " " + str(f.get("evidence_text", "")) for f in findings if isinstance(f, dict)]
+    ).lower()
+
+    # Check contact name (strip emojis/whitespace) and relation aliases
+    name_clean = "".join(ch for ch in (contact.name or "").lower() if ch.isalnum() or ch.isspace()).strip()
+    relation = (contact.relation or "").strip().lower()
+    relation_aliases = {
+        "mother": ["mother", "mom", "mumma", "mummy"],
+        "father": ["father", "dad", "daddy", "papa"],
+        "child": ["son", "daughter", "child", "beta", "beti"],
+        "sibling": ["brother", "sister", "sibling", "bhai", "behan"],
+        "spouse": ["spouse", "husband", "wife"],
+        "bank": ["bank", "hdfc", "icici", "sbi", "axis", "kotak"],
+    }
+    terms: list[str] = []
+    if len(name_clean) >= 3 and name_clean not in {"unknown", "other"}:
+        terms.append(name_clean)
+    if relation:
+        terms.append(relation)
+        terms.extend(relation_aliases.get(relation, []))
+
+    # Require explicit word-level match in identity/claim evidence, not random words
+    import re as _re
+    for term in set(terms):
+        if _re.search(rf"\b{_re.escape(term)}\b", evidence_blob):
+            return True
+    return False
+
+
 # ── POST /calls/{id}/apply-trust-impact ──────────────────────────────────────
 
 @router.post("/calls/{call_id}/apply-trust-impact")
@@ -599,8 +637,8 @@ async def apply_trust_impact(
     db: Session = Depends(get_db),
 ):
     """
-    After a HIGH or CRITICAL analysis, automatically downgrade trust level
-    of all contacts. Only demotes — never promotes.
+    After a HIGH or CRITICAL analysis, downgrade trust level ONLY for the call
+    owner's contacts that were actually impersonated/referenced in the call report.
     CRITICAL → low, HIGH → medium.
     """
     call = db.query(CallRecord).filter(CallRecord.id == call_id).first()
@@ -616,11 +654,16 @@ async def apply_trust_impact(
 
     new_trust = 'low' if risk_level == 'CRITICAL' else 'medium'
     trust_order = {'high': 3, 'medium': 2, 'low': 1}
-    contacts = db.query(Contact).all()
+    contact_query = db.query(Contact)
+    if call.owner_id:
+        contact_query = contact_query.filter(Contact.owner_id == call.owner_id)
+    contacts = contact_query.all()
     updated = []
     now = datetime.now(timezone.utc)
 
     for c in contacts:
+        if not _contact_matches_report_identity(c, report):
+            continue
         current = getattr(c, 'trust_level', 'high') or 'high'
         if trust_order.get(new_trust, 1) < trust_order.get(current, 3):
             c.trust_level = new_trust
