@@ -257,10 +257,15 @@ class VoiceLayer:
 
     def run_check_a(self, wav_path: Path) -> tuple[Optional[float], int]:
         """
-        Run synthetic-speech detection over VAD-sliced windows.
+        Run synthetic-speech detection across the complete recording.
+
+        Uses official AASIST-L 64,600-sample (~4.04s) windows with dense 0.5s
+        stride, active-speech RMS gating, explicit tail coverage, and top-quartile
+        active-window aggregation so localized cloned segments or two-speaker
+        calls are never washed out by silences or a second speaker.
 
         Returns:
-            (median_spoof_prob, windows_analyzed)
+            (spoof_prob, windows_analyzed)
         """
         if not self._load_spoof_model():
             return None, 0
@@ -269,6 +274,7 @@ class VoiceLayer:
             return None, 0
 
         try:
+            import math
             import numpy as np
             import wave
 
@@ -276,32 +282,76 @@ class VoiceLayer:
                 frames = wf.readframes(wf.getnframes())
                 samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
+            if len(samples) == 0:
+                return None, 0
+
             sample_rate = 16000
-            win_samples = int(sample_rate * 5)   # 5s windows
-            hop_samples = int(sample_rate * 2.5) # 2.5s hop
+            is_aasist = self._model_type == "aasist"
+            win_samples = 64600 if is_aasist else int(sample_rate * 5)
 
-            # Create overlapping windows
-            windows = []
-            for i in range(0, len(samples), hop_samples):
-                window = samples[i: i + win_samples]
-                # Only include windows with sufficient length (at least 3s)
-                if len(window) >= int(sample_rate * 3):
-                    windows.append(window)
-                # Stop if we've processed the last complete window
-                if i + win_samples >= len(samples):
-                    break
+            duration_s = len(samples) / float(sample_rate)
+            # Dense 0.5s scan up to 90s; scale stride slightly on multi-minute calls
+            if duration_s <= 90.0:
+                hop_samples = int(sample_rate * 0.5)
+            elif duration_s <= 240.0:
+                hop_samples = int(sample_rate * 1.0)
+            else:
+                hop_samples = int(sample_rate * 1.5)
 
+            min_chunk_samples = int(sample_rate * 0.75)
+            active_rms_threshold = 0.005
+
+            # Build overlapping windows covering the ENTIRE recording including tail
+            starts: list[int] = []
+            if len(samples) <= win_samples:
+                starts = [0]
+            else:
+                pos = 0
+                while pos < len(samples):
+                    if len(samples) - pos < min_chunk_samples and starts:
+                        break
+                    starts.append(pos)
+                    if pos + win_samples >= len(samples):
+                        break
+                    pos += hop_samples
+                # Ensure final window reaches end of recording
+                last_start = max(0, len(samples) - win_samples)
+                if starts and (starts[-1] + win_samples < len(samples)) and (last_start - starts[-1] >= int(sample_rate * 0.25)):
+                    starts.append(last_start)
+
+            active_windows: list["np.ndarray"] = []
+            fallback_windows: list["np.ndarray"] = []
+            for start in starts:
+                window = samples[start : start + win_samples]
+                if len(window) < min_chunk_samples and len(samples) >= min_chunk_samples:
+                    continue
+                fallback_windows.append(window)
+                rms = float(np.sqrt(np.mean(window ** 2)))
+                if rms >= active_rms_threshold:
+                    active_windows.append(window)
+
+            windows = active_windows if active_windows else fallback_windows
             if not windows:
                 logger.warning(f"No valid windows extracted from {len(samples)} samples")
                 return None, 0
 
             probs = [self._spoof_prob_for_window(w) for w in windows]
-            median_prob = float(np.median(probs))
+            if is_aasist:
+                sorted_probs = np.sort(np.asarray(probs, dtype=np.float32))
+                n_win = len(sorted_probs)
+                # Top-quartile mean preserves high detection recall on two-speaker /
+                # conversational calls while keeping genuine human speech (<0.05) near zero.
+                top_k = 1 if n_win == 1 else max(2, math.ceil(n_win * 0.25))
+                agg_prob = float(np.mean(sorted_probs[-top_k:]))
+            else:
+                agg_prob = float(np.median(probs))
+
             logger.info(
-                f"Check A: {len(windows)} windows, "
-                f"spoof_prob median={median_prob:.3f}"
+                f"Check A ({self._model_type}): {len(windows)} active windows, "
+                f"median={float(np.median(probs)):.3f}, max={float(np.max(probs)):.3f}, "
+                f"calibrated_spoof_prob={agg_prob:.3f}"
             )
-            return median_prob, len(windows)
+            return agg_prob, len(windows)
 
         except Exception as e:
             logger.error(f"Check A failed: {e}", exc_info=True)

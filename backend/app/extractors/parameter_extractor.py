@@ -105,7 +105,7 @@ def build_call_parameters(
         behavior_params = _build_behavior_from_llm(llm_raw)
         consistency_params = _build_consistency_from_llm(llm_raw)
     else:
-        identity_params = _build_identity_from_tier1(evidence)
+        identity_params = _build_identity_from_tier1(evidence, channel_status=channel_status)
         request_params = _build_requests_from_tier1(evidence)
         behavior_params = _build_behavior_from_tier1(evidence)
         consistency_params = ConsistencyParameters()
@@ -253,14 +253,24 @@ def _build_consistency_from_llm(raw: Dict[str, Any]) -> ConsistencyParameters:
 
 # ── Tier1 → Parameter builders ─────────────────────────────────────────────────
 
-def _build_identity_from_tier1(evidence: EvidenceExtraction) -> IdentityParameters:
+def _build_identity_from_tier1(
+    evidence: EvidenceExtraction,
+    channel_status: str = "UNKNOWN",
+) -> IdentityParameters:
+    verif_from_channel = (
+        "mismatch"
+        if channel_status == "MISMATCH"
+        else "verified"
+        if channel_status == "VERIFIED"
+        else "unverified"
+    )
     params: List[IdentityParam] = []
     for claim in evidence.claims.claims:
         params.append(IdentityParam(
             status="detected",
             claimed_name=claim.value,
             claimed_relationship=claim.type if claim.type != "unknown" else None,
-            verification_status="not_attempted",
+            verification_status=verif_from_channel,
             speaker=None,
             transcript_excerpt=claim.quote,
             timestamp_s=claim.t,
@@ -277,7 +287,7 @@ def _build_identity_from_tier1(evidence: EvidenceExtraction) -> IdentityParamete
                 evidence.claims.primary_claim.type
                 if evidence.claims.primary_claim.type != "unknown" else None
             ),
-            verification_status="not_attempted",
+            verification_status=verif_from_channel,
             transcript_excerpt=evidence.claims.primary_claim.quote,
             timestamp_s=evidence.claims.primary_claim.t,
             extraction_confidence=evidence.claims.primary_claim.confidence,

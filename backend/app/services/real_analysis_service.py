@@ -182,8 +182,12 @@ class RealAnalysisService:
                     voice_result = voice_layer.analyze(wav_path)
 
                     if voice_result:
-                        # Convert dataclass to dict
+                        # Convert dataclass to dict and populate structured quality for frontend display
                         voice_dict = asdict(voice_result)
+                        voice_dict["quality"] = {
+                            "duration_s": voice_result.duration_s,
+                            "snr_db": voice_result.snr_db,
+                        }
                         logger.info(
                             f"[{call_id}] Voice layer: status={voice_result.status}, "
                             f"spoof_prob={voice_result.spoof_prob}"

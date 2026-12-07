@@ -17,8 +17,11 @@ from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-# Supported input formats
-SUPPORTED_FORMATS = {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"}
+# Supported input formats (audio + video containers whose audio track is extracted)
+SUPPORTED_FORMATS = {
+    ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm",
+    ".mp4", ".mov", ".mkv", ".avi",
+}
 
 # Target audio parameters (faster-whisper requirement)
 TARGET_SAMPLE_RATE = 16000

@@ -29,7 +29,7 @@ function getActiveStep(stage: Stage): number {
   }
 }
 
-const ACCEPTED_TYPES = ['.wav', '.mp3', '.m4a', '.ogg', '.flac']
+const ACCEPTED_TYPES = ['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.mp4', '.mov', '.webm', '.mkv']
 const MAX_SIZE_MB = 50
 
 function formatBytes(bytes: number) {
@@ -198,7 +198,7 @@ export function AnalyseACall({ onViewReport }: AnalyseACallProps) {
             <input
               ref={inputRef}
               type="file"
-              accept=".wav,.mp3,.m4a,.ogg,.flac,audio/*"
+              accept=".wav,.mp3,.m4a,.ogg,.flac,.mp4,.mov,.webm,.mkv,audio/*,video/*"
               style={{ display: 'none' }}
               onChange={onInputChange}
               id="audio-file-input"
@@ -209,7 +209,7 @@ export function AnalyseACall({ onViewReport }: AnalyseACallProps) {
                 <div className="analyse-dropzone__icon-ring">
                   <UploadCloudIcon size={32} strokeWidth={1.5} />
                 </div>
-                <p className="analyse-dropzone__title">Drop audio file here</p>
+                <p className="analyse-dropzone__title">Drop audio or video recording here</p>
                 <p className="analyse-dropzone__hint">or click to browse</p>
                 <div className="analyse-dropzone__formats">
                   {ACCEPTED_TYPES.map(t => (

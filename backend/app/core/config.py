@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     upload_dir: str = "./storage/uploads"
     max_upload_size_mb: int = 50
     
-    # Allowed file extensions
-    allowed_extensions: str = "wav,mp3,m4a,webm,ogg"
+    # Allowed file extensions (audio + video tracks)
+    allowed_extensions: str = "wav,mp3,m4a,webm,ogg,flac,mp4,mov,mkv,avi"
     
     # CORS
     cors_origins: str = "http://localhost:8501,http://localhost:3000,http://localhost:5173"
@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     aasist_model_path: str = "pretrained_models/AASIST-L.pth"
     rawnet2_model_path: str = "pretrained_models/RawNet2.pth"
     voice_model_device: str = "cpu"       # "cpu" | "cuda"
-    voice_model_temperature: float = 1.5  # Temperature scaling for calibration
+    voice_model_temperature: float = 1.0  # Un-dampened official AASIST-L logit scaling
     
     # Voice scoring thresholds
     voice_threshold_high: float = 0.80    # High confidence synthetic (10 points)

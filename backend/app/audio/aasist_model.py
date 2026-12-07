@@ -710,6 +710,19 @@ class AASISTDetector:
             logger.error(f"Failed to load model: {e}")
             raise
     
+    AASIST_OFFICIAL_SAMPLES = 64600  # Official AASIST-L input length (~4.0375s at 16 kHz)
+
+    @staticmethod
+    def _pad_to_official_length(audio: np.ndarray, target_len: int = 64600) -> np.ndarray:
+        """Tile short audio cleanly to AASIST-L's trained 64,600-sample receptive field."""
+        n = len(audio)
+        if n == 0:
+            return np.zeros(target_len, dtype=np.float32)
+        if n >= target_len:
+            return audio[:target_len]
+        repeats = (target_len // n) + 1
+        return np.tile(audio, repeats)[:target_len]
+
     def predict(self, audio: np.ndarray, return_embeddings: bool = False) -> Union[float, Tuple[float, np.ndarray]]:
         """
         Predict spoof probability for audio waveform.
@@ -730,8 +743,11 @@ class AASISTDetector:
                     self._load_model()
         
         try:
+            audio_arr = np.asarray(audio, dtype=np.float32)
+            audio_arr = self._pad_to_official_length(audio_arr, self.AASIST_OFFICIAL_SAMPLES)
+
             # Convert to torch tensor
-            audio_tensor = torch.FloatTensor(audio).unsqueeze(0).to(self.device)
+            audio_tensor = torch.FloatTensor(audio_arr).unsqueeze(0).to(self.device)
             
             # Run inference
             with torch.no_grad():

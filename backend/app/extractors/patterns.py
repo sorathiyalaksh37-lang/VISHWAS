@@ -28,6 +28,7 @@ class DetectionPatterns:
             (r"\b(i am|i'?m|this is|speaking|calling)\s+(your|tumhara|tumhari)\s+(daughter|beti|bitiya)\b", "REL_DAUGHTER_1", 0.9),
             (r"\b(i am|i'?m|this is|speaking|calling)\s+(your|tumhara|tumhari)\s+(brother|bhai|bhaiya)\b", "REL_BROTHER_1", 0.9),
             (r"\b(i am|i'?m|this is|speaking|calling)\s+(your|tumhara|tumhari)\s+(sister|behan|didi)\b", "REL_SISTER_1", 0.9),
+            (r"\b(i am|i'?m|this is|it'?s|speaking|calling)\s+[A-Za-z]+(?:\s+[A-Za-z]+)?,?\s+(your|tumhara|tumhari|aapka|aapki)\s+(mother|mom|mummy|ma|maa|amma|father|dad|daddy|papa|pitaji|son|beta|bete|daughter|beti|bitiya|brother|bhai|bhaiya|sister|behan|didi)\b", "REL_NAMED_1", 0.9),
             
             # Hindi/Hinglish
             (r"\b(mummy|maa|amma|ma)\s+(bol|baat kar|speaking|calling)\s+(rahi|rahe)\s+(hoon|hun|hu)\b", "REL_MOTHER_HI_1", 0.9),
@@ -113,6 +114,9 @@ class DetectionPatterns:
             (r"\b(password|paasword)\s+(bata|tell|share|kya|what)\b", "CRED_PASS_REQ_2", 0.95),
             (r"\b(what|kya)\s+(is|hai)\s+(your|tumhara|aapka)\s+(account\s+)?(password|paasword)\b", "CRED_PASS_REQ_3", 0.95),
             (r"\b(your|tumhara|aapka)\s+(account\s+)?(password|paasword)\s+(for|to)\b", "CRED_PASS_REQ_4", 0.95),
+            (r"\b(tell|bata|batao|bataiye|share|give|send|provide)\s+(me\s+)?(the|this|that|your|apna|tumhara|aapka)?\s*(?:[a-z]+\s+)?(password|passcode|paasword)\b", "CRED_PASS_REQ_5", 0.95),
+            (r"\b(password|passcode|paasword)\s+(of|for)\s+(your|the|my|apna|tumhara|aapka)?\s*(email|mail|gmail|account|bank|upi|card|profile)\b", "CRED_PASS_REQ_6", 0.95),
+            (r"\b(need|want|chahiye)\s+(your|the)\s+(email|mail|account)?\s*(password|passcode|login|credentials)\b", "CRED_PASS_REQ_7", 0.9),
         ],
         
         "cvv": [
@@ -171,6 +175,7 @@ class DetectionPatterns:
     URGENCY_PATTERNS: PatternList = [
         # Time limits
         (r"\b(immediately|urgent|urgently|abhi|turant|jaldi|quickly|fast|right now|now)\b", "URGENCY_TIME_1", 0.8),
+        (r"\b(tell|give|send|share|answer)\s+(me\s+)?(?:the\s+\w+\s+)?(fast|quick|quickly|right now|immediately)\b", "URGENCY_TIME_4", 0.85),
         (r"\b(within|ke andar|mein)\s+(\d+\s*)?(minutes?|ghante|hours?|din|days?)\b", "URGENCY_TIME_2", 0.75),
         (r"\b(before|pehle|se pehle)\s+(\d+\s*)?(minutes?|hours?|days?|time|waqt)\b", "URGENCY_TIME_3", 0.75),
         
