@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { HistoryIcon, RefreshCwIcon, WifiOffIcon, LoaderIcon } from 'lucide-react'
-import { apiClient, type CallListItem } from '../services/api'
+import { apiClient, type AnalysisReportResponse, type CallListItem } from '../services/api'
 
 type FilterOption = 'all' | 'completed' | 'failed'
 
@@ -17,6 +17,7 @@ interface CallHistoryProps {
 
 export function CallHistory({ onViewReport }: CallHistoryProps) {
   const [records, setRecords] = useState<CallListItem[]>([])
+  const [reportsMap, setReportsMap] = useState<Record<string, AnalysisReportResponse>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<FilterOption>('all')
@@ -36,10 +37,25 @@ export function CallHistory({ onViewReport }: CallHistoryProps) {
       if (!response) {
         setError('Failed to load call history. Please check backend connection.')
         setRecords([])
+        setReportsMap({})
         return
       }
 
       setRecords(response.calls)
+
+      const completedCalls = response.calls.filter(c => c.status === 'completed').slice(0, 20)
+      if (completedCalls.length > 0) {
+        const fetched = await Promise.all(
+          completedCalls.map(async c => ({ id: c.call_id, rep: await apiClient.getReport(c.call_id) }))
+        )
+        const nextMap: Record<string, AnalysisReportResponse> = {}
+        for (const item of fetched) {
+          if (item.rep) nextMap[item.id] = item.rep
+        }
+        setReportsMap(nextMap)
+      } else {
+        setReportsMap({})
+      }
     } catch (err) {
       console.error('Error loading call history:', err)
       setError(err instanceof Error ? err.message : 'Unknown error')
@@ -188,12 +204,18 @@ export function CallHistory({ onViewReport }: CallHistoryProps) {
               <tr>
                 <th>Filename</th>
                 <th>Status</th>
+                <th>Risk Score</th>
+                <th>Voice Cloned</th>
                 <th>Date</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {filteredRecords.map(record => (
+              {filteredRecords.map(record => {
+                const rep = reportsMap[record.call_id]
+                const spoofProb = rep?.voice?.spoof_prob
+                const clonePct = typeof spoofProb === 'number' ? Math.round(spoofProb * 100) : null
+                return (
                 <tr key={record.call_id}>
                   <td className="history-table__filename">
                     {record.original_filename}
@@ -202,6 +224,21 @@ export function CallHistory({ onViewReport }: CallHistoryProps) {
                     <span className={getStatusBadgeClass(record.status)}>
                       {record.status}
                     </span>
+                  </td>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>
+                    {rep ? `${rep.score}/100 (${rep.level.toUpperCase()})` : '—'}
+                  </td>
+                  <td>
+                    {clonePct !== null ? (
+                      <span
+                        className={`risk-badge ${clonePct >= 80 ? 'badge--critical' : clonePct >= 60 ? 'badge--high' : 'badge--low'}`}
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {clonePct}% Cloned
+                      </span>
+                    ) : (
+                      <span style={{ color: 'var(--color-text-muted)', fontSize: '0.75rem' }}>—</span>
+                    )}
                   </td>
                   <td className="history-table__date">
                     {formatDate(record.created_at)}
@@ -217,7 +254,8 @@ export function CallHistory({ onViewReport }: CallHistoryProps) {
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

@@ -1027,6 +1027,21 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
                 </span>
               </div>
 
+              {voiceSpoofProb !== null && (
+                <div className={`flex items-center justify-between px-3 py-1.5 rounded-lg border text-xs font-mono ${
+                  voiceSpoofProb >= 0.80
+                    ? 'bg-red-950/40 border-red-500/40 text-red-300'
+                    : voiceSpoofProb >= 0.60
+                    ? 'bg-amber-950/40 border-amber-500/40 text-amber-300'
+                    : 'bg-emerald-950/30 border-emerald-500/30 text-emerald-300'
+                }`}>
+                  <span>Voice Clone Share</span>
+                  <span className="font-semibold">
+                    {(voiceSpoofProb * 100).toFixed(1)}% Cloned · {((1 - voiceSpoofProb) * 100).toFixed(1)}% Natural
+                  </span>
+                </div>
+              )}
+
               {/* Big Score Display */}
               <div className="flex items-baseline justify-center py-4">
                 <span className={`text-6xl font-black tracking-tight ${getScoreColor(currentScore)}`}>
@@ -1119,9 +1134,11 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
                 <div className="space-y-3">
                   <div>
                     <div className="flex justify-between text-xs text-slate-300 mb-1">
-                      <span>Calibrated Spoof Probability</span>
+                      <span>Voice Cloned vs. Natural</span>
                       <span className="font-mono font-semibold">
-                        {voiceSpoofProb !== null ? `${(voiceSpoofProb * 100).toFixed(1)}%` : 'Measuring...'}
+                        {voiceSpoofProb !== null
+                          ? `${(voiceSpoofProb * 100).toFixed(1)}% Cloned · ${((1 - voiceSpoofProb) * 100).toFixed(1)}% Natural`
+                          : 'Measuring...'}
                       </span>
                     </div>
                     <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden">
@@ -1136,7 +1153,15 @@ export function LiveAnalysisPage({ onViewReport }: LiveAnalysisPageProps) {
                   </div>
                   <div className="flex justify-between text-[11px] text-slate-400">
                     <span>Windows Evaluated: {windowsAnalyzed}</span>
-                    <span>Model: AASIST-L Calibrated</span>
+                    <span>
+                      {voiceSpoofProb === null
+                        ? 'Model: AASIST-L Calibrated'
+                        : voiceSpoofProb >= 0.80
+                        ? 'Verdict: Synthetic / Cloned'
+                        : voiceSpoofProb >= 0.60
+                        ? 'Verdict: Suspicious Clone'
+                        : 'Verdict: Natural Human'}
+                    </span>
                   </div>
                 </div>
               )}

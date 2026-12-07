@@ -426,6 +426,8 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
 
   const voiceSpoof = report.voice?.spoof_prob ?? 0
   const voicePct = Math.round(voiceSpoof * 100)
+  const naturalPct = Math.max(0, 100 - voicePct)
+  const voiceAnalyzed = report.voice?.status === 'ok' && report.voice?.spoof_prob != null
 
   return (
     <div className="page-content">
@@ -550,6 +552,20 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
                   KILL-CHAIN: {report.killchain_stage.toUpperCase()}
                 </span>
               )}
+              {voiceAnalyzed && (
+                <span style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '4px 12px', borderRadius: 99,
+                  background: voicePct >= 60 ? 'rgba(239,68,68,0.14)' : 'rgba(16,185,129,0.12)',
+                  border: `1px solid ${voicePct >= 60 ? 'rgba(239,68,68,0.4)' : 'rgba(16,185,129,0.35)'}`,
+                  color: voicePct >= 60 ? '#fca5a5' : '#34d399',
+                  fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.06em',
+                  fontFamily: 'var(--font-mono)',
+                }}>
+                  <WavesIcon size={11} />
+                  VOICE: {voicePct}% CLONED · {naturalPct}% NATURAL
+                </span>
+              )}
               <span style={{
                 fontSize: '0.65rem', fontWeight: 600, color: 'var(--color-text-muted)',
                 fontFamily: 'var(--font-mono)',
@@ -564,11 +580,17 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
               lineHeight: 1.3, marginBottom: 6,
             }}>
               {level === 'CRITICAL'
-                ? 'Coercive Authority Impersonation with Real-Time Deepfake Voice Signature'
+                ? voiceAnalyzed && voicePct >= 80
+                  ? `Synthetic / Cloned Voice Detected (${voicePct}% Cloned) — Critical Risk`
+                  : 'Coercive Authority Impersonation with Real-Time Deepfake Voice Signature'
                 : level === 'HIGH'
-                ? 'High-Probability Social Engineering Attack Detected'
+                ? voiceAnalyzed && voicePct >= 80
+                  ? `High Voice-Clone Probability (${voicePct}% Cloned) — Verify Caller`
+                  : 'High-Probability Social Engineering Attack Detected'
                 : level === 'MEDIUM'
-                ? 'Suspicious Patterns Detected — Verification Recommended'
+                ? voiceAnalyzed && voicePct >= 60
+                  ? `Suspicious Synthetic Voice Indicators (${voicePct}% Cloned)`
+                  : 'Suspicious Patterns Detected — Verification Recommended'
                 : 'Call Appears Legitimate — Low Risk Indicators'}
             </h1>
             <p style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)', lineHeight: 1.6, marginBottom: 12 }}>
@@ -770,8 +792,12 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
                   border: `1px solid ${voicePct > 60 ? 'rgba(239,68,68,0.3)' : 'rgba(16,185,129,0.3)'}`,
                   letterSpacing: '0.06em',
                 }}>
-                  {report.voice?.status === 'ok'
-                    ? `${voicePct}% SYNTHETIC | CLONE DETECTED`
+                  {voiceAnalyzed
+                    ? voicePct >= 80
+                      ? `${voicePct}% CLONED | CRITICAL SYNTHETIC`
+                      : voicePct >= 60
+                      ? `${voicePct}% CLONED | SUSPICIOUS`
+                      : `${voicePct}% CLONED · ${naturalPct}% NATURAL`
                     : (report.voice?.status ?? 'UNAVAILABLE').toUpperCase()}
                 </span>
               }
@@ -781,9 +807,11 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
                   {/* Spoof prob bar */}
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>SPOOF PROBABILITY</span>
-                      <span style={{ fontSize: '0.875rem', fontWeight: 800, color: voicePct > 60 ? '#ef4444' : '#10b981', fontFamily: 'var(--font-mono)' }}>
-                        {voicePct}%
+                      <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)', fontWeight: 600 }}>
+                        VOICE CLONED vs NATURAL
+                      </span>
+                      <span style={{ fontSize: '0.875rem', fontWeight: 800, color: voicePct >= 60 ? '#ef4444' : '#10b981', fontFamily: 'var(--font-mono)' }}>
+                        {voicePct}% Cloned · {naturalPct}% Natural
                       </span>
                     </div>
                     <div style={{ height: 10, borderRadius: 99, background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
@@ -870,17 +898,31 @@ export function AnalysisReport({ callId, recordingName: _recordingName, onBack }
                 }
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{
-                    padding: '1rem', borderRadius: 10,
-                    background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)',
-                  }}>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', fontWeight: 700, letterSpacing: '0.08em', marginBottom: 6 }}>
-                      IMMEDIATE ACTION
-                    </p>
-                    <p style={{ fontSize: '1rem', fontWeight: 800, color: '#ef4444', letterSpacing: '0.02em', lineHeight: 1.4 }}>
-                      HANG UP & CALL BACK USING OFFICIAL NUMBER
-                    </p>
-                  </div>
+                  {(level === 'CRITICAL' || level === 'HIGH') ? (
+                    <div style={{
+                      padding: '1rem', borderRadius: 10,
+                      background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)',
+                    }}>
+                      <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', fontWeight: 700, letterSpacing: '0.08em', marginBottom: 6 }}>
+                        IMMEDIATE ACTION
+                      </p>
+                      <p style={{ fontSize: '1rem', fontWeight: 800, color: '#ef4444', letterSpacing: '0.02em', lineHeight: 1.4 }}>
+                        HANG UP &amp; CALL BACK USING OFFICIAL NUMBER
+                      </p>
+                    </div>
+                  ) : (
+                    <div style={{
+                      padding: '0.875rem 1rem', borderRadius: 10,
+                      background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.2)',
+                    }}>
+                      <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', fontWeight: 700, letterSpacing: '0.08em', marginBottom: 4 }}>
+                        RECOMMENDED GUIDANCE
+                      </p>
+                      <p style={{ fontSize: '0.9rem', fontWeight: 700, color: '#10b981', lineHeight: 1.4 }}>
+                        {report.verification.action || 'Normal conversation — maintain standard caution'}
+                      </p>
+                    </div>
+                  )}
 
                   {report.verification.action && (
                     <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>

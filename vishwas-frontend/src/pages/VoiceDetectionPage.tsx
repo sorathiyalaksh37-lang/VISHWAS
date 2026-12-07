@@ -545,8 +545,8 @@ export function VoiceDetectionPage({ onViewReport }: VoiceDetectionPageProps) {
         const ss = (elapsed % 60).toString().padStart(2, '0')
         const spoofTxt =
           spoofProbRef.current !== null
-            ? `Spoof Prob: ${(spoofProbRef.current * 100).toFixed(1)}%`
-            : 'Spoof Prob: Measuring...'
+            ? `Cloned: ${(spoofProbRef.current * 100).toFixed(1)}% | Natural: ${((1 - spoofProbRef.current) * 100).toFixed(1)}%`
+            : 'Voice Clone: Measuring...'
 
         ctx.fillStyle = '#94A3B8'
         ctx.font = '26px monospace'
@@ -1045,7 +1045,9 @@ export function VoiceDetectionPage({ onViewReport }: VoiceDetectionPageProps) {
                   <h2 className="text-base font-semibold text-slate-100">Live Voice Clone &amp; Chunk Telemetry</h2>
                 </div>
                 <span className="text-2xl font-bold font-mono" style={{ color: spoofProb !== null ? getSpoofColor(spoofProb) : '#94A3B8' }}>
-                  {spoofProb !== null ? `${(spoofProb * 100).toFixed(1)}% Spoof` : 'Measuring...'}
+                  {spoofProb !== null
+                    ? `${(spoofProb * 100).toFixed(1)}% Cloned · ${((1 - spoofProb) * 100).toFixed(1)}% Natural`
+                    : 'Measuring...'}
                 </span>
               </div>
 
@@ -1064,7 +1066,13 @@ export function VoiceDetectionPage({ onViewReport }: VoiceDetectionPageProps) {
                 <div>
                   <span className="text-xs text-slate-400 block">Verdict</span>
                   <strong className="text-sm text-slate-100">
-                    {spoofProb === null ? 'Listening...' : spoofProb >= 0.6 ? 'AI Voice Suspected' : 'Natural Human Voice'}
+                    {spoofProb === null
+                      ? 'Listening...'
+                      : spoofProb >= 0.80
+                      ? 'Synthetic / Cloned Voice'
+                      : spoofProb >= 0.60
+                      ? 'AI Voice Suspected'
+                      : 'Natural Human Voice'}
                   </strong>
                 </div>
                 <div>
@@ -1219,16 +1227,46 @@ export function VoiceDetectionPage({ onViewReport }: VoiceDetectionPageProps) {
                     <div>
                       <span className="text-xs uppercase tracking-wider text-slate-400">Trust Judge Verdict</span>
                       <div className="flex items-baseline gap-2 mt-0.5">
-                        <span className="text-3xl font-bold font-mono text-emerald-400">{fullReport.score}</span>
+                        <span
+                          className={`text-3xl font-bold font-mono ${
+                            fullReport.level === 'CRITICAL'
+                              ? 'text-red-400'
+                              : fullReport.level === 'HIGH'
+                              ? 'text-orange-400'
+                              : fullReport.level === 'MEDIUM'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                          }`}
+                        >
+                          {fullReport.score}
+                        </span>
                         <span className="text-xs text-slate-400">/ 100 Risk Score</span>
-                        <span className="risk-badge badge--medium">{fullReport.level}</span>
+                        <span
+                          className={`risk-badge ${
+                            fullReport.level === 'CRITICAL'
+                              ? 'badge--critical'
+                              : fullReport.level === 'HIGH'
+                              ? 'badge--high'
+                              : fullReport.level === 'MEDIUM'
+                              ? 'badge--medium'
+                              : 'badge--low'
+                          }`}
+                        >
+                          {fullReport.level}
+                        </span>
                       </div>
                     </div>
                     {fullReport.voice?.spoof_prob !== null && fullReport.voice?.spoof_prob !== undefined && (
                       <div className="text-right">
-                        <span className="text-xs text-slate-400 block">Voice Anti-Spoof</span>
-                        <span className="text-sm font-mono font-semibold text-slate-100">
-                          {(fullReport.voice.spoof_prob * 100).toFixed(1)}% ({fullReport.voice.model || 'AASIST-L'})
+                        <span className="text-xs text-slate-400 block">Voice Clone Analysis</span>
+                        <span
+                          className="text-sm font-mono font-semibold"
+                          style={{ color: getSpoofColor(fullReport.voice.spoof_prob) }}
+                        >
+                          {(fullReport.voice.spoof_prob * 100).toFixed(1)}% Cloned · {((1 - fullReport.voice.spoof_prob) * 100).toFixed(1)}% Natural
+                        </span>
+                        <span className="text-[11px] text-slate-400 block">
+                          Model: {fullReport.voice.model || 'AASIST-L'}
                         </span>
                       </div>
                     )}

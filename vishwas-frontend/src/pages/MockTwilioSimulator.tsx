@@ -556,6 +556,40 @@ const MockTwilioSimulator: React.FC = () => {
               <span className="text-slate-500 text-lg ml-1">/100</span>
             </div>
 
+            {(() => {
+              const spoofProb = trustState?.voice_spoof_prob
+              const hasSpoof = typeof spoofProb === 'number'
+              const clonedPct = hasSpoof ? Math.round(spoofProb * 100) : null
+              const naturalPct = clonedPct !== null ? Math.max(0, 100 - clonedPct) : null
+              const barColor =
+                clonedPct === null
+                  ? '#64748B'
+                  : clonedPct >= 80
+                  ? '#EF4444'
+                  : clonedPct >= 60
+                  ? '#F59E0B'
+                  : '#10B981'
+              return (
+                <div className="p-2.5 rounded-lg bg-[#090D16] border border-[#223047] space-y-1.5 mb-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400 font-medium">Voice Clone Share</span>
+                    <span className="font-mono font-semibold" style={{ color: barColor }}>
+                      {clonedPct !== null ? `${clonedPct}% Cloned · ${naturalPct}% Natural` : 'Measuring...'}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${clonedPct ?? 0}%`,
+                        backgroundColor: barColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            })()}
+
             <div className="space-y-2.5 pt-2 border-t border-[#223047]">
               {Object.entries(CATEGORY_CAPS).map(([key, meta]) => {
                 const val = trustState?.category_scores?.[key] ?? 0

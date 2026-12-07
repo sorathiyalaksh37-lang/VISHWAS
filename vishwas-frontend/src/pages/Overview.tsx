@@ -658,11 +658,24 @@ export function Overview({ onNavigate, onViewReport }: OverviewProps) {
                   </div>
 
                   <div className="ov-feed-item__telemetry">
-                    {typeof spoofProb === 'number' && (
-                      <span className="ov-spoof-pill" title="AASIST-L Synthetic Voice Probability">
-                        Spoof {(spoofProb * 100).toFixed(0)}%
-                      </span>
-                    )}
+                    {typeof spoofProb === 'number' && (() => {
+                      const clonedPct = Math.round(spoofProb * 100)
+                      const isHigh = clonedPct >= 80
+                      const isMed = clonedPct >= 60 && clonedPct < 80
+                      return (
+                        <span
+                          className="ov-spoof-pill"
+                          title={`AASIST-L Voice Forensics: ${clonedPct}% Cloned / ${100 - clonedPct}% Natural`}
+                          style={{
+                            color: isHigh ? '#FCA5A5' : isMed ? '#FDE68A' : '#6EE7B7',
+                            borderColor: isHigh ? 'rgba(239,68,68,0.4)' : isMed ? 'rgba(245,158,11,0.4)' : 'rgba(16,185,129,0.35)',
+                            backgroundColor: isHigh ? 'rgba(239,68,68,0.12)' : isMed ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.1)',
+                          }}
+                        >
+                          {clonedPct}% Cloned
+                        </span>
+                      )
+                    })()}
 
                     {report ? (
                       <div className="ov-score-pill" style={{ borderColor: `${getScoreColor(report.score)}55` }}>

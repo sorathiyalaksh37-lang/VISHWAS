@@ -327,6 +327,11 @@ class RealAnalysisService:
                     except Exception:
                         pass
 
+                # Attach structured voice evidence before TrustJudge so it does not emit
+                # a false "Voice analysis not performed" warning
+                if _voice_schema_evidence is not None:
+                    evidence.voice = _voice_schema_evidence
+
                 call_params = build_call_parameters(
                     transcript=transcript_response,
                     call_id=call_id,
@@ -354,10 +359,19 @@ class RealAnalysisService:
                 # Override with parameter-based score (more accurate)
                 risk_score = score_breakdown.final_score
                 risk_level = score_breakdown.risk_level.value
-                reasons = score_breakdown.reasons + [
-                    r for r in assessment.reasons if r not in score_breakdown.reasons
+                reasons = list(dict.fromkeys(
+                    score_breakdown.reasons + [
+                        r for r in assessment.reasons if r not in score_breakdown.reasons
+                    ]
+                ))
+                combined_warnings = warnings + [
+                    w for w in assessment.warnings
+                    if not (
+                        _voice_schema_evidence is not None
+                        and "voice analysis not performed" in w.lower()
+                    )
                 ]
-                warnings.extend(assessment.warnings)
+                warnings = list(dict.fromkeys(combined_warnings))
                 fired_rules_list = list(set(
                     score_breakdown.fired_rules + assessment.fired_rules
                 ))

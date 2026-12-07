@@ -300,6 +300,11 @@ def _apply_floors(preliminary: int, params: CallParameters, bd: ScoreBreakdown) 
         and params.voice.spoof_prob is not None
         and params.voice.spoof_prob >= 0.80
     )
+    spoof_med = (
+        params.voice.status in ("ok", "inconclusive")
+        and params.voice.spoof_prob is not None
+        and 0.60 <= params.voice.spoof_prob < 0.80
+    )
     not_verified = params.channel.channel_status != "VERIFIED"
     if is_relative and spoof_high and not_verified:
         if 50 > max_floor:
@@ -309,5 +314,25 @@ def _apply_floors(preliminary: int, params: CallParameters, bd: ScoreBreakdown) 
                 "Family member claim with synthetic voice on unverified number"
             )
             logger.info(f"[{params.call_id}] Floor FLOOR_VOICE_RELATIVE_NONVERIFIED → 50")
+
+    # Floor 4: Strong voice-clone detection (>= 80% synthetic) must never appear LOW risk
+    if spoof_high:
+        target_floor = 75 if (not_verified or params.voice.spoof_prob >= 0.85) else 65
+        if target_floor > max_floor:
+            max_floor = target_floor
+            pct_str = f"{round(params.voice.spoof_prob * 100)}%"
+            bd.applied_floors.append(f"High synthetic voice clone probability ({pct_str})")
+            bd.reasons.append(
+                f"Voice anti-spoof detected {pct_str} synthetic/cloned speech — caller identity cannot be trusted"
+            )
+            logger.info(f"[{params.call_id}] Floor FLOOR_VOICE_CLONE_HIGH → {target_floor}")
+    elif spoof_med and 35 > max_floor:
+        max_floor = 35
+        pct_str = f"{round(params.voice.spoof_prob * 100)}%"
+        bd.applied_floors.append(f"Moderate synthetic voice indicator ({pct_str})")
+        bd.reasons.append(
+            f"Voice anti-spoof flagged {pct_str} synthetic likelihood — verify caller independently"
+        )
+        logger.info(f"[{params.call_id}] Floor FLOOR_VOICE_CLONE_MED → 35")
 
     return max_floor
